@@ -1,0 +1,6 @@
+{
+  "name": "Instant Virtuals Predictor",
+  "description": "AI-powered virtual sports match analysis dashboard that extracts odds, standings, and recent results from screenshots into structured match predictions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

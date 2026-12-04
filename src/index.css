@@ -1,0 +1,298 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Sora", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Bebas Neue", ui-sans-serif, system-ui, sans-serif;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-gold: var(--gold);
+  --color-gold-foreground: var(--gold-foreground);
+  --color-gold-soft: var(--gold-soft);
+  --color-neon: var(--neon);
+  --color-neon-foreground: var(--neon-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-lux: var(--lux);
+  --color-lux-soft: var(--lux-soft);
+  --color-lux-foreground: var(--lux-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+}
+
+:root {
+  --radius: 1rem;
+  --background: oklch(0% 0 0);
+  --foreground: oklch(98% 0 0);
+  --surface: oklch(14% 0.005 20);
+  --surface-2: oklch(17% 0.006 20);
+  --card: oklch(15% 0.005 20);
+  --card-foreground: oklch(98% 0 0);
+  --popover: oklch(15% 0.005 20);
+  --popover-foreground: oklch(98% 0 0);
+  --gold: oklch(58% 0.235 27);
+  --gold-foreground: oklch(100% 0 0);
+  --gold-soft: oklch(68% 0.19 25);
+  --neon: oklch(60% 0.21 255);
+  --neon-foreground: oklch(100% 0 0);
+  --success: oklch(65% 0.19 150);
+  --success-foreground: oklch(98% 0.02 150);
+  --lux: oklch(82% 0.145 86);
+  --lux-soft: oklch(90% 0.11 92);
+  --lux-foreground: oklch(18% 0.02 80);
+  --primary: oklch(58% 0.235 27);
+  --primary-foreground: oklch(100% 0 0);
+  --secondary: oklch(20% 0.006 20);
+  --secondary-foreground: oklch(98% 0 0);
+  --muted: oklch(20% 0.006 20);
+  --muted-foreground: oklch(72% 0.012 20);
+  --accent: oklch(60% 0.21 255);
+  --accent-foreground: oklch(100% 0 0);
+  --destructive: oklch(55% 0.24 27);
+  --destructive-foreground: oklch(99% 0 0);
+  --border: oklch(100% 0 0 / 0.12);
+  --input: oklch(100% 0 0 / 0.16);
+  --ring: oklch(58% 0.235 27);
+  --chart-1: oklch(58% 0.235 27);
+  --chart-2: oklch(60% 0.21 255);
+  --chart-3: oklch(72% 0.19 55);
+  --chart-4: oklch(68% 0.19 25);
+  --chart-5: oklch(50% 0.1 300);
+
+  --gradient-gold: linear-gradient(135deg, oklch(65% 0.23 30), oklch(52% 0.24 25));
+  --gradient-neon: linear-gradient(135deg, oklch(66% 0.2 255), oklch(55% 0.22 262));
+  --gradient-vault: radial-gradient(
+    120% 90% at 50% 0%,
+    color-mix(in oklab, var(--gold) 12%, transparent),
+    transparent 60%
+  );
+  --glass-bg: oklab(16% 0.00563816 0.00205212 / 0.78);
+  --glass-border: color-mix(in oklab, var(--gold) 22%, transparent);
+  --shadow-gold: 0 18px 50px -18px color-mix(in oklab, var(--gold) 55%, transparent);
+  --shadow-neon: 0 18px 50px -18px color-mix(in oklab, var(--neon) 55%, transparent);
+  --shadow-deep: 0 18px 45px -22px oklch(0% 0 0 / 0.55);
+  --transition-smooth: 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html.light {
+  --background: oklch(99% 0.002 90);
+  --foreground: oklch(18% 0.01 20);
+  --surface: oklch(97% 0.004 90);
+  --surface-2: oklch(94% 0.006 90);
+  --card: oklch(100% 0 0);
+  --card-foreground: oklch(18% 0.01 20);
+  --popover: oklch(100% 0 0);
+  --popover-foreground: oklch(18% 0.01 20);
+  --gold: oklch(55% 0.235 27);
+  --gold-foreground: oklch(100% 0 0);
+  --gold-soft: oklch(62% 0.2 25);
+  --neon: oklch(52% 0.21 255);
+  --neon-foreground: oklch(100% 0 0);
+  --success: oklch(68% 0.18 150);
+  --success-foreground: oklch(98% 0.02 150);
+  --lux: oklch(62% 0.13 80);
+  --lux-soft: oklch(70% 0.12 85);
+  --lux-foreground: oklch(100% 0 0);
+  --primary: oklch(55% 0.235 27);
+  --primary-foreground: oklch(100% 0 0);
+  --secondary: oklch(94% 0.006 90);
+  --secondary-foreground: oklch(20% 0.01 20);
+  --muted: oklch(95% 0.005 90);
+  --muted-foreground: oklch(44% 0.012 20);
+  --accent: oklch(52% 0.21 255);
+  --accent-foreground: oklch(100% 0 0);
+  --destructive: oklch(55% 0.24 27);
+  --destructive-foreground: oklch(100% 0 0);
+  --border: oklch(18% 0.01 20 / 0.14);
+  --input: oklch(18% 0.01 20 / 0.2);
+  --ring: oklch(55% 0.235 27);
+  --glass-bg: oklab(100% 0 0 / 0.82);
+  --glass-border: color-mix(in oklab, var(--gold) 20%, transparent);
+  --shadow-deep: 0 18px 45px -22px oklch(20% 0.02 20 / 0.22);
+}
+
+@layer base {
+  html {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: "Sora", ui-sans-serif, system-ui, sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+}
+
+.display {
+  font-family: var(--font-display);
+  letter-spacing: 0.02em;
+  font-weight: 400;
+  line-height: 0.95;
+}
+
+.smooth {
+  transition: all var(--transition-smooth);
+}
+
+.vault-bg {
+  background-image: var(--gradient-vault);
+}
+
+.glass {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  box-shadow: var(--shadow-deep);
+}
+
+.glow-gold {
+  box-shadow: var(--shadow-gold);
+}
+
+.glow-neon {
+  box-shadow: var(--shadow-neon);
+}
+
+.glow-lux {
+  box-shadow: 0 18px 50px -18px color-mix(in oklab, var(--lux) 55%, transparent);
+}
+
+.text-gradient-gold {
+  background: var(--gradient-gold);
+  color: transparent;
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+.text-gradient-neon {
+  background: var(--gradient-neon);
+  color: transparent;
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+.cta-pulse {
+  transition: all var(--transition-smooth);
+  animation: 2.8s ease-out infinite pulse-neon;
+}
+
+.cta-pulse:hover,
+.cta-pulse:focus-visible {
+  box-shadow: var(--shadow-neon);
+  transform: translateY(-2px);
+}
+
+.price-neon {
+  --pkg: var(--gold);
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--pkg) 30%, transparent),
+    0 10px 30px -14px color-mix(in oklab, var(--pkg) 55%, transparent),
+    0 0 28px -8px color-mix(in oklab, var(--lux) 28%, transparent);
+  transition: all var(--transition-smooth);
+}
+
+.price-neon:hover,
+.price-neon:focus-within,
+.price-neon:focus-visible {
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--pkg) 65%, transparent),
+    0 16px 40px -14px color-mix(in oklab, var(--pkg) 70%, transparent),
+    0 0 34px -6px color-mix(in oklab, var(--pkg) 55%, transparent),
+    0 0 46px -10px color-mix(in oklab, var(--lux) 45%, transparent);
+  transform: translateY(-4px);
+}
+
+.price-neon-cta {
+  transition: all var(--transition-smooth);
+  box-shadow: 0 0 14px -6px color-mix(in oklab, var(--pkg, var(--gold)) 55%, transparent);
+}
+
+.price-neon-cta:hover {
+  box-shadow:
+    0 0 22px -4px color-mix(in oklab, var(--pkg, var(--gold)) 75%, transparent),
+    0 0 26px color-mix(in oklab, var(--lux) 35%, transparent);
+}
+
+.animate-float {
+  animation: float-slow 5.5s ease-in-out infinite;
+}
+
+.animate-fade-in {
+  animation: fade-in-up 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes pulse-neon {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--neon) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 18px color-mix(in oklab, var(--neon) 0%, transparent);
+  }
+}
+
+@keyframes float-slow {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+@keyframes ticker {
+  0% {
+    transform: translate(-50%);
+  }
+  100% {
+    transform: translate(0);
+  }
+}
+
+@keyframes fade-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float,
+  .cta-pulse,
+  .animate-fade-in {
+    animation: none;
+  }
+}
