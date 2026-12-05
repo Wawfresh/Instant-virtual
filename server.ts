@@ -1000,7 +1000,7 @@ async function startServer() {
     }
   });
 
-  // Sandbox/Demo Diamond Package Deposit Submission
+  // Manual Diamond Package Deposit Submission (awaits admin approval)
   app.post("/api/payments", (req: Request, res: Response) => {
     const user = getAuthenticatedUser(req);
     if (!user) {
@@ -1013,6 +1013,8 @@ async function startServer() {
       country?: unknown;
       senderName?: unknown;
       senderAccount?: unknown;
+      screenshotBase64?: unknown;
+      screenshotMimeType?: unknown;
     };
 
     const plan = PLANS.find((p) => p.id === body?.planId);
@@ -1027,6 +1029,22 @@ async function startServer() {
     if (!senderName) {
       res.status(400).json({ error: "Enter the sender name." });
       return;
+    }
+
+    let screenshotUrl: string | null = null;
+    if (
+      typeof body?.screenshotBase64 === "string" &&
+      body.screenshotBase64.trim().length > 0
+    ) {
+      const validatedProof = validateImagePayload(
+        body.screenshotBase64,
+        body.screenshotMimeType
+      );
+      if (!validatedProof.ok) {
+        res.status(400).json({ error: validatedProof.error });
+        return;
+      }
+      screenshotUrl = `data:${validatedProof.mimeType};base64,${validatedProof.base64}`;
     }
 
     const currency = country === "NG" ? "NGN" : "GHS";
@@ -1046,14 +1064,14 @@ async function startServer() {
       kind: `${plan.name} (${plan.credits} Diamonds)`,
       amount,
       currency,
-      status: "approved",
+      status: "pending",
       created_at: new Date().toISOString(),
       sender_name: senderName,
       credits_requested: plan.credits,
       provider: "manual",
       admin_note: null,
-      screenshot_url: null,
-      credited: true,
+      screenshot_url: screenshotUrl,
+      credited: false,
     };
 
     const list = paymentsByUser.get(user.id) ?? [];
@@ -1061,11 +1079,10 @@ async function startServer() {
     paymentsByUser.set(user.id, list.slice(0, 25));
     paymentsById.set(payment.id, payment);
 
-    user.credits += plan.credits;
     addNotification(
       user.id,
-      "Diamonds Credited",
-      `${plan.credits} Diamonds from the ${plan.name} package (Ref: ${txRef}) were added to your wallet.`
+      "Payment Submitted",
+      `${plan.credits} Diamonds from the ${plan.name} package (Ref: ${txRef}) is awaiting admin approval.`
     );
     persistDatabase();
 

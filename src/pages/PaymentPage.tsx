@@ -5,10 +5,17 @@ import { Check, Copy, Loader2, Upload } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { Navbar } from "../components/Navbar";
 import { Footer } from "../components/Footer";
+import { prepareScreenshotFile } from "../utils/imageOptimizer";
+import type { AllowedImageMimeType } from "../types/analysis";
+
+const ALLOWED_PROOF_MIMES: readonly AllowedImageMimeType[] = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+];
 
 export function PaymentPage() {
-  const { user, token, siteData, refreshMe, updateCreditsLocally, notify } =
-    useApp();
+  const { user, token, siteData, refreshMe, notify } = useApp();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
@@ -75,6 +82,20 @@ export function PaymentPage() {
 
     setSubmitting(true);
     try {
+      let screenshotBase64: string | undefined;
+      let screenshotMimeType: AllowedImageMimeType | undefined;
+      if (
+        proofFile &&
+        ALLOWED_PROOF_MIMES.includes(proofFile.type as AllowedImageMimeType)
+      ) {
+        const prepared = await prepareScreenshotFile(
+          proofFile,
+          proofFile.type as AllowedImageMimeType
+        );
+        screenshotBase64 = prepared.base64;
+        screenshotMimeType = prepared.mimeType;
+      }
+
       const res = await fetch("/api/payments", {
         method: "POST",
         headers: {
@@ -87,12 +108,13 @@ export function PaymentPage() {
           senderName: senderName.trim(),
           senderAccount: senderAccount.trim(),
           proofFileName: proofFile?.name ?? "",
+          screenshotBase64,
+          screenshotMimeType,
         }),
       });
 
       const data = (await res.json().catch(() => ({}))) as {
         txRef?: string;
-        creditsLeft?: number;
         error?: string;
       };
 
@@ -100,11 +122,8 @@ export function PaymentPage() {
         throw new Error(data.error ?? "Could not submit your payment");
       }
 
-      if (typeof data.creditsLeft === "number") {
-        updateCreditsLocally(data.creditsLeft);
-      }
       await refreshMe();
-      notify("success", "Payment confirmed — Diamonds added to your wallet.");
+      notify("success", "Payment submitted — awaiting admin approval.");
       navigate(`/payment-callback?tx_ref=${encodeURIComponent(data.txRef)}`);
     } catch (err) {
       notify(
@@ -227,8 +246,8 @@ export function PaymentPage() {
               </button>
             </div>
             <p className="mt-3 text-[11px] text-muted-foreground">
-              Sandbox mode: no real money is transferred. Submitting below
-              immediately credits demo Diamonds to your test wallet.
+              Submit your payment details below. Your Diamonds will be credited
+              once an admin reviews and approves your payment.
             </p>
           </div>
 

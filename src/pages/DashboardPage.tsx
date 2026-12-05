@@ -62,6 +62,18 @@ export function DashboardPage() {
     }
   }, [user, navigate]);
 
+  useEffect(() => {
+    if (!token) return;
+    void refreshMe();
+    const onFocus = () => {
+      void refreshMe();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [token, refreshMe]);
+
   if (!user) return null;
 
   const unreadCount = notifications.filter((n) => !n.read).length;
