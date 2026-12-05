@@ -1,22 +1,19 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Eye, EyeOff, Loader2, ShieldCheck, Zap } from "lucide-react";
+import { Eye, EyeOff, Loader2, Zap } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import type { UserProfile } from "../types/site";
 
-type AuthMode = "login" | "signup" | "reset" | "admin-setup";
+type AuthMode = "login" | "signup" | "reset";
 
 export function AuthPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { login, signup, establishSession, user, notify } = useApp();
+  const { login, signup, user, notify } = useApp();
 
   const rawMode = searchParams.get("mode");
   const mode: AuthMode =
-    rawMode === "signup" || rawMode === "reset" || rawMode === "admin-setup"
-      ? rawMode
-      : "login";
+    rawMode === "signup" || rawMode === "reset" ? rawMode : "login";
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -24,35 +21,6 @@ export function AuthPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [canClaimOwner, setCanClaimOwner] = useState(false);
-  const [suggestedAdminEmail, setSuggestedAdminEmail] = useState(
-    "admin@instantvirtualpredictor.com"
-  );
-
-  useEffect(() => {
-    let active = true;
-    fetch("/api/admin/bootstrap-status")
-      .then((res) => (res.ok ? res.json() : null))
-      .then(
-        (
-          data: {
-            ownerClaimed?: boolean;
-            envConfigured?: boolean;
-            suggestedEmail?: string;
-          } | null
-        ) => {
-          if (!active || !data) return;
-          setCanClaimOwner(!data.ownerClaimed && !data.envConfigured);
-          if (data.suggestedEmail) {
-            setSuggestedAdminEmail(data.suggestedEmail);
-          }
-        }
-      )
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
 
   useEffect(() => {
     if (user) {
@@ -66,10 +34,6 @@ export function AuthPage() {
 
   const switchMode = (next: AuthMode) => {
     setError(null);
-    if (next === "admin-setup") {
-      if (!email) setEmail(suggestedAdminEmail);
-      if (!fullName) setFullName("Site Owner");
-    }
     setSearchParams({ mode: next });
   };
 
@@ -87,29 +51,7 @@ export function AuthPage() {
 
     setSubmitting(true);
     try {
-      if (mode === "admin-setup") {
-        const res = await fetch("/api/admin/bootstrap", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            email,
-            password,
-            fullName: fullName || "Site Owner",
-          }),
-        });
-        const data = (await res.json().catch(() => ({}))) as {
-          token?: string;
-          user?: UserProfile;
-          error?: string;
-        };
-        if (!res.ok || !data.token || !data.user) {
-          throw new Error(data.error ?? "Could not set up owner admin.");
-        }
-        await establishSession(data.token, data.user);
-        setCanClaimOwner(false);
-        notify("success", "Owner admin account claimed. Welcome to Admin Console.");
-        navigate("/admin", { replace: true });
-      } else if (mode === "signup") {
+      if (mode === "signup") {
         await signup(email, password, fullName);
         notify("success", "Account created. Welcome to the vault.");
         navigate("/dashboard", { replace: true });
@@ -117,10 +59,7 @@ export function AuthPage() {
         const signedIn = await login(email, password);
         const isAdminRole =
           signedIn.role === "admin" || signedIn.role === "owner";
-        notify(
-          "success",
-          isAdminRole ? "Welcome back, Admin." : "Welcome back."
-        );
+        notify("success", "Welcome back.");
         navigate(isAdminRole ? "/admin" : "/dashboard", { replace: true });
       }
     } catch (err) {
@@ -150,17 +89,13 @@ export function AuthPage() {
               ? "CREATE ACCOUNT"
               : mode === "reset"
               ? "RESET PASSWORD"
-              : mode === "admin-setup"
-              ? "ADMIN OWNER SETUP"
               : "WELCOME BACK"}
           </h1>
           {mode !== "login" && (
             <p className="mt-1 text-xs text-muted-foreground">
               {mode === "signup"
                 ? "Create your account to start breaking the vault."
-                : mode === "reset"
-                ? "No email reset here — an admin resets your password. Contact admin on Telegram."
-                : "Set your one-time Owner Admin email and password. After setup, sign in normally using this same login page."}
+                : "No email reset here — an admin resets your password. Contact admin on Telegram."}
             </p>
           )}
 
@@ -186,13 +121,13 @@ export function AuthPage() {
           )}
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-            {(mode === "signup" || mode === "admin-setup") && (
+            {mode === "signup" && (
               <div className="space-y-1.5">
                 <label
                   htmlFor="name"
                   className="text-sm font-medium leading-none"
                 >
-                  {mode === "admin-setup" ? "Owner name" : "Full name"}
+                  Full name
                 </label>
                 <input
                   id="name"
@@ -200,9 +135,7 @@ export function AuthPage() {
                   value={fullName}
                   maxLength={100}
                   onChange={(e) => setFullName(e.target.value)}
-                  placeholder={
-                    mode === "admin-setup" ? "Site Owner" : "Kwame Mensah"
-                  }
+                  placeholder="Kwame Mensah"
                   className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring md:text-sm"
                 />
               </div>
@@ -213,7 +146,7 @@ export function AuthPage() {
                 htmlFor="email"
                 className="text-sm font-medium leading-none"
               >
-                {mode === "admin-setup" ? "Admin email" : "Email"}
+                Email
               </label>
               <input
                 id="email"
@@ -222,11 +155,7 @@ export function AuthPage() {
                 maxLength={255}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder={
-                  mode === "admin-setup"
-                    ? "admin@instantvirtualpredictor.com"
-                    : "you@example.com"
-                }
+                placeholder="you@example.com"
                 className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring md:text-sm"
               />
             </div>
@@ -237,14 +166,14 @@ export function AuthPage() {
                   htmlFor="password"
                   className="text-sm font-medium leading-none"
                 >
-                  {mode === "admin-setup" ? "Owner password (8+ chars)" : "Password"}
+                  Password
                 </label>
                 <div className="relative">
                   <input
                     id="password"
                     type={showPassword ? "text" : "password"}
                     required
-                    minLength={mode === "admin-setup" ? 8 : 6}
+                    minLength={6}
                     maxLength={72}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
@@ -278,15 +207,13 @@ export function AuthPage() {
                   ? "Create account"
                   : mode === "reset"
                   ? "How to reset"
-                  : mode === "admin-setup"
-                  ? "Claim Owner & Enter Admin"
                   : "Login"}
               </span>
             </button>
           </form>
 
           <div className="mt-6 space-y-2 text-center text-xs text-muted-foreground">
-            {mode !== "reset" && mode !== "admin-setup" && (
+            {mode !== "reset" && (
               <button
                 type="button"
                 onClick={() => switchMode("reset")}
@@ -296,37 +223,15 @@ export function AuthPage() {
               </button>
             )}
             <p>
-              {mode === "signup" || mode === "admin-setup"
-                ? "Already have an account?"
-                : "New here?"}{" "}
+              {mode === "signup" ? "Already have an account?" : "New here?"}{" "}
               <button
                 type="button"
-                onClick={() =>
-                  switchMode(
-                    mode === "signup" || mode === "admin-setup"
-                      ? "login"
-                      : "signup"
-                  )
-                }
+                onClick={() => switchMode(mode === "signup" ? "login" : "signup")}
                 className="font-semibold text-neon smooth hover:underline cursor-pointer"
               >
-                {mode === "signup" || mode === "admin-setup"
-                  ? "Login"
-                  : "Create one"}
+                {mode === "signup" ? "Login" : "Create one"}
               </button>
             </p>
-            {canClaimOwner && mode === "login" && (
-              <p className="pt-2">
-                <button
-                  type="button"
-                  onClick={() => switchMode("admin-setup")}
-                  className="inline-flex items-center gap-1.5 font-semibold text-lux smooth hover:underline cursor-pointer"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  <span>First-time owner? Set up Admin access</span>
-                </button>
-              </p>
-            )}
           </div>
         </div>
       </div>
