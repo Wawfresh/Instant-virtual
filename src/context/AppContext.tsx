@@ -118,9 +118,10 @@ interface AppContextValue {
   signup: (email: string, password: string, fullName: string) => Promise<void>;
   establishSession: (token: string, user: UserProfile) => Promise<void>;
   signOut: () => Promise<void>;
-  refreshMe: () => Promise<void>;
+  refreshMe: (silent?: boolean) => Promise<void>;
   refreshSiteData: () => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
+  acknowledgePaymentConfirmation: (paymentId: string) => Promise<void>;
   updateCreditsLocally: (credits: number) => void;
   notify: (tone: ToastItem["tone"], message: string) => void;
   toasts: ToastItem[];
@@ -216,8 +217,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const fetchMeWithToken = useCallback(async (authToken: string) => {
-    setAuthLoading(true);
+  const fetchMeWithToken = useCallback(async (authToken: string, silent = false) => {
+    if (!silent) setAuthLoading(true);
     try {
       const res = await fetch("/api/me", {
         headers: { Authorization: `Bearer ${authToken}` },
@@ -236,14 +237,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setPayments(data.payments);
       setNotifications(data.notifications);
     } finally {
-      setAuthLoading(false);
+      if (!silent) setAuthLoading(false);
     }
   }, []);
 
-  const refreshMe = useCallback(async () => {
-    if (!token) return;
-    await fetchMeWithToken(token);
-  }, [token, fetchMeWithToken]);
+  const refreshMe = useCallback(
+    async (silent = false) => {
+      if (!token) return;
+      await fetchMeWithToken(token, silent);
+    },
+    [token, fetchMeWithToken]
+  );
+
+  const hasPendingPayments = useMemo(
+    () => payments.some((p) => p.status === "pending"),
+    [payments]
+  );
+
+  useEffect(() => {
+    if (!token || !hasPendingPayments) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void fetchMeWithToken(token, true);
+      }
+    }, 6000);
+    return () => {
+      window.clearInterval(id);
+    };
+  }, [token, hasPendingPayments, fetchMeWithToken]);
 
   const login = useCallback(
     async (email: string, password: string) => {
@@ -313,6 +334,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setNotifications((prev) => prev.map((item) => ({ ...item, read: true })));
   }, [token]);
 
+  const acknowledgePaymentConfirmation = useCallback(
+    async (paymentId: string) => {
+      setPayments((prev) =>
+        prev.map((p) =>
+          p.id === paymentId ? { ...p, confirmation_seen: true } : p
+        )
+      );
+      if (!token) return;
+      await fetch(`/api/payments/${encodeURIComponent(paymentId)}/acknowledge`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    },
+    [token]
+  );
+
   const updateCreditsLocally = useCallback((credits: number) => {
     setUser((prev) => (prev ? { ...prev, credits } : prev));
   }, []);
@@ -350,6 +387,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       refreshMe,
       refreshSiteData,
       markAllNotificationsRead,
+      acknowledgePaymentConfirmation,
       updateCreditsLocally,
       notify,
       toasts,
@@ -375,6 +413,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       refreshMe,
       refreshSiteData,
       markAllNotificationsRead,
+      acknowledgePaymentConfirmation,
       updateCreditsLocally,
       notify,
       toasts,

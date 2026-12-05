@@ -179,6 +179,7 @@ interface StoredPayment {
   admin_note: string | null;
   screenshot_url: string | null;
   credited: boolean;
+  confirmation_seen?: boolean;
 }
 
 interface StoredNotification {
@@ -295,12 +296,24 @@ function applyLoadedDatabase(parsed: Partial<PersistedDatabase>) {
   if (parsed.payments && typeof parsed.payments === "object") {
     for (const [uid, list] of Object.entries(parsed.payments)) {
       if (!Array.isArray(list)) continue;
-      paymentsByUser.set(uid, list);
       for (const p of list) {
         if (p && typeof p.id === "string") {
-          paymentsById.set(p.id, p);
+          const normalizedPayment: StoredPayment = {
+            ...p,
+            confirmation_seen:
+              typeof p.confirmation_seen === "boolean"
+                ? p.confirmation_seen
+                : true,
+          };
+          paymentsById.set(normalizedPayment.id, normalizedPayment);
         }
       }
+      paymentsByUser.set(
+        uid,
+        list
+          .filter((p) => p && typeof p.id === "string")
+          .map((p) => paymentsById.get(p.id)!)
+      );
     }
   }
 
@@ -458,9 +471,22 @@ async function initMysqlSchema(pool: Pool): Promise<void> {
       admin_note VARCHAR(255),
       screenshot_url LONGTEXT,
       credited TINYINT(1) NOT NULL DEFAULT 0,
+      confirmation_seen TINYINT(1) NOT NULL DEFAULT 1,
       INDEX idx_iv_payments_user (user_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  const [confirmColRows] = await pool.query<RowDataPacket[]>(
+    `SELECT COUNT(*) AS cnt
+     FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'iv_payments'
+       AND COLUMN_NAME = 'confirmation_seen'`
+  );
+  if (Number(confirmColRows[0]?.cnt ?? 0) === 0) {
+    await pool.execute(
+      "ALTER TABLE iv_payments ADD COLUMN confirmation_seen TINYINT(1) NOT NULL DEFAULT 1"
+    );
+  }
   await pool.execute(`
     CREATE TABLE IF NOT EXISTS iv_notifications (
       id VARCHAR(64) PRIMARY KEY,
@@ -493,7 +519,7 @@ async function loadFromMysql(pool: Pool): Promise<void> {
     "SELECT id, user_id, created_at, confidence, result_json FROM iv_analyses ORDER BY created_at DESC"
   );
   const [paymentRows] = await pool.query<RowDataPacket[]>(
-    "SELECT id, user_id, tx_ref, kind, amount, currency, status, created_at, sender_name, credits_requested, provider, admin_note, screenshot_url, credited FROM iv_payments ORDER BY created_at DESC"
+    "SELECT id, user_id, tx_ref, kind, amount, currency, status, created_at, sender_name, credits_requested, provider, admin_note, screenshot_url, credited, confirmation_seen FROM iv_payments ORDER BY created_at DESC"
   );
   const [notifRows] = await pool.query<RowDataPacket[]>(
     "SELECT id, user_id, title, body, is_read, created_at FROM iv_notifications ORDER BY created_at DESC"
@@ -564,6 +590,10 @@ async function loadFromMysql(pool: Pool): Promise<void> {
       admin_note: r.admin_note ? String(r.admin_note) : null,
       screenshot_url: r.screenshot_url ? String(r.screenshot_url) : null,
       credited: Boolean(r.credited),
+      confirmation_seen:
+        r.confirmation_seen === undefined
+          ? true
+          : Boolean(r.confirmation_seen),
     });
   }
 
@@ -664,12 +694,13 @@ async function persistMysql(pool: Pool): Promise<void> {
       for (const p of list) {
         await conn.execute(
           `INSERT INTO iv_payments
-            (id, user_id, tx_ref, kind, amount, currency, status, created_at, sender_name, credits_requested, provider, admin_note, screenshot_url, credited)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (id, user_id, tx_ref, kind, amount, currency, status, created_at, sender_name, credits_requested, provider, admin_note, screenshot_url, credited, confirmation_seen)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON DUPLICATE KEY UPDATE
             status = VALUES(status),
             admin_note = VALUES(admin_note),
-            credited = VALUES(credited)`,
+            credited = VALUES(credited),
+            confirmation_seen = VALUES(confirmation_seen)`,
           [
             p.id,
             p.userId,
@@ -685,6 +716,7 @@ async function persistMysql(pool: Pool): Promise<void> {
             p.admin_note,
             p.screenshot_url,
             p.credited ? 1 : 0,
+            p.confirmation_seen === false ? 0 : 1,
           ]
         );
       }
@@ -1511,6 +1543,7 @@ async function startServer() {
       admin_note: null,
       screenshot_url: screenshotUrl,
       credited: false,
+      confirmation_seen: false,
     };
 
     const list = paymentsByUser.get(user.id) ?? [];
@@ -1530,6 +1563,28 @@ async function startServer() {
       payment,
       creditsLeft: user.credits,
     });
+  });
+
+  // Acknowledge that user has viewed the Payment Confirmed popup
+  app.post("/api/payments/:id/acknowledge", async (req: Request, res: Response) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ error: "Not authenticated." });
+      return;
+    }
+
+    const payment = paymentsById.get(String(req.params.id ?? ""));
+    if (!payment || payment.userId !== user.id) {
+      res.status(404).json({ error: "Payment record not found." });
+      return;
+    }
+
+    if (!payment.confirmation_seen) {
+      payment.confirmation_seen = true;
+      await persistDatabase();
+    }
+
+    res.status(200).json({ ok: true });
   });
 
   // =========================================================================
@@ -1697,6 +1752,7 @@ async function startServer() {
       if (!payment.credited && member) {
         member.credits += Math.max(0, payment.credits_requested);
         payment.credited = true;
+        payment.confirmation_seen = false;
         addNotification(
           member.id,
           "Payment Approved",
@@ -2043,8 +2099,17 @@ async function startServer() {
   } else {
     const distPath = path.resolve(__dirname, "dist");
     if (fs.existsSync(distPath)) {
-      app.use(express.static(distPath));
+      app.use(
+        express.static(distPath, {
+          setHeaders: (res, filePath) => {
+            if (filePath.endsWith(".html")) {
+              res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+            }
+          },
+        })
+      );
       app.get("*", (_req: Request, res: Response) => {
+        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
         res.sendFile(path.join(distPath, "index.html"));
       });
     }

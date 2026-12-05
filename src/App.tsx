@@ -8,6 +8,7 @@ import {
 } from "react-router-dom";
 import { AppProvider } from "./context/AppContext";
 import { ConstellationCanvas } from "./components/ConstellationCanvas";
+import { PaymentConfirmedModal } from "./components/PaymentConfirmedModal";
 import { Toaster } from "./components/Toaster";
 import { HomePage } from "./pages/HomePage";
 import { PricingPage } from "./pages/PricingPage";
@@ -53,6 +54,7 @@ export default function App() {
           <Route path="/super-admin" element={<SuperAdminPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        <PaymentConfirmedModal />
         <Toaster />
       </AppProvider>
     </BrowserRouter>

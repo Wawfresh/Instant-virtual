@@ -98,6 +98,7 @@ export interface PaymentRecord {
   provider?: string;
   admin_note?: string | null;
   screenshot_url?: string | null;
+  confirmation_seen?: boolean;
 }
 
 export interface UserNotification {
