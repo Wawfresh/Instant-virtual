@@ -727,14 +727,13 @@ export function MemberManager({
                   {/* Adjust Diamonds */}
                   <div className="inline-flex items-center gap-1 rounded-xl border border-border bg-surface-2/70 p-1">
                     <input
-                      type="number"
-                      min={1}
-                      max={1000}
+                      type="text"
+                      inputMode="numeric"
                       value={deltas[member.id] ?? "1"}
                       onChange={(e) =>
                         setDeltas((prev) => ({
                           ...prev,
-                          [member.id]: e.target.value,
+                          [member.id]: e.target.value.replace(/[^\d]/g, ""),
                         }))
                       }
                       aria-label="Diamonds adjustment amount"
@@ -907,11 +906,12 @@ export function MemberManager({
                     Starter Diamonds
                   </label>
                   <input
-                    type="number"
-                    min={0}
-                    max={10000}
+                    type="text"
+                    inputMode="numeric"
                     value={newCredits}
-                    onChange={(e) => setNewCredits(e.target.value)}
+                    onChange={(e) =>
+                      setNewCredits(e.target.value.replace(/[^\d]/g, ""))
+                    }
                     className="mt-1 flex h-10 w-full rounded-xl border border-input bg-surface-2/60 px-3 text-sm"
                   />
                 </div>
@@ -1093,20 +1093,50 @@ export function AdminSettingsPanel({
   onSaved: () => Promise<void>;
 }) {
   const { notify, refreshSiteData } = useApp();
-  const [plans, setPlans] = useState<PlanPackage[]>(settings.plans);
+  const [planDrafts, setPlanDrafts] = useState<
+    Array<PlanPackage & { priceInput: string; creditsInput: string }>
+  >(() =>
+    settings.plans.map((p) => ({
+      ...p,
+      priceInput: String(p.price),
+      creditsInput: String(p.credits),
+    }))
+  );
   const [ghana, setGhana] = useState(settings.ghanaManual);
   const [nigeria, setNigeria] = useState(settings.nigeriaManual);
+  const [nigeriaRateInput, setNigeriaRateInput] = useState(
+    String(settings.nigeriaManual.fallbackRate)
+  );
   const [contactAdmin, setContactAdmin] = useState(settings.contactAdmin);
   const [ticker, setTicker] = useState(settings.winTicker);
+  const [tickerSpeedInput, setTickerSpeedInput] = useState(
+    String(settings.winTicker.speed)
+  );
+  const [tickerFontSizeInput, setTickerFontSizeInput] = useState(
+    String(settings.winTicker.fontSize)
+  );
+  const [tickerLetterSpacingInput, setTickerLetterSpacingInput] = useState(
+    String(settings.winTicker.letterSpacing)
+  );
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [liveGhsToNgn, setLiveGhsToNgn] = useState<number | null>(null);
 
   useEffect(() => {
-    setPlans(settings.plans);
+    setPlanDrafts(
+      settings.plans.map((p) => ({
+        ...p,
+        priceInput: String(p.price),
+        creditsInput: String(p.credits),
+      }))
+    );
     setGhana(settings.ghanaManual);
     setNigeria(settings.nigeriaManual);
+    setNigeriaRateInput(String(settings.nigeriaManual.fallbackRate));
     setContactAdmin(settings.contactAdmin);
     setTicker(settings.winTicker);
+    setTickerSpeedInput(String(settings.winTicker.speed));
+    setTickerFontSizeInput(String(settings.winTicker.fontSize));
+    setTickerLetterSpacingInput(String(settings.winTicker.letterSpacing));
   }, [settings]);
 
   useEffect(() => {
@@ -1128,7 +1158,12 @@ export function AdminSettingsPanel({
     };
   }, []);
 
-  const effectiveGhsToNgn = liveGhsToNgn ?? nigeria.fallbackRate ?? 105;
+  const parsedNigeriaRate = Number(nigeriaRateInput);
+  const effectiveGhsToNgn =
+    liveGhsToNgn ??
+    (Number.isFinite(parsedNigeriaRate) && parsedNigeriaRate > 0
+      ? parsedNigeriaRate
+      : nigeria.fallbackRate || 105);
 
   useEffect(() => {
     if (!initialSection) return;
@@ -1164,6 +1199,43 @@ export function AdminSettingsPanel({
     }
   };
 
+  const handleSavePlans = () => {
+    const nextPlans: PlanPackage[] = [];
+    for (const draft of planDrafts) {
+      const cleanName = draft.name.trim();
+      if (!cleanName) {
+        notify("error", "Enter a name for every Diamond package.");
+        return;
+      }
+      if (draft.priceInput.trim() === "") {
+        notify("error", `Enter a price for ${cleanName}.`);
+        return;
+      }
+      const parsedPrice = Number(draft.priceInput);
+      if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+        notify("error", `Enter a valid price for ${cleanName}.`);
+        return;
+      }
+      if (draft.creditsInput.trim() === "") {
+        notify("error", `Enter Diamonds for ${cleanName}.`);
+        return;
+      }
+      const parsedCredits = Number(draft.creditsInput);
+      if (!Number.isFinite(parsedCredits) || parsedCredits < 1) {
+        notify("error", `${cleanName} must include at least 1 Diamond.`);
+        return;
+      }
+      const { priceInput: _p, creditsInput: _c, ...rest } = draft;
+      nextPlans.push({
+        ...rest,
+        name: cleanName,
+        price: Math.round(parsedPrice),
+        credits: Math.round(parsedCredits),
+      });
+    }
+    void savePartial("pricing", { plans: nextPlans }, "Diamond packages updated.");
+  };
+
   return (
     <div className="space-y-6">
       {/* Diamond Packages & Pricing */}
@@ -1178,74 +1250,78 @@ export function AdminSettingsPanel({
           </h3>
         </div>
         <div className="mt-4 space-y-3">
-          {plans.map((plan, idx) => (
-            <div
-              key={plan.id}
-              className="grid gap-3 rounded-2xl border border-border/60 bg-surface-2/50 p-3 sm:grid-cols-3"
-            >
-              <div>
-                <label className="text-[11px] text-muted-foreground">
-                  Package name
-                </label>
-                <input
-                  type="text"
-                  value={plan.name}
-                  onChange={(e) => {
-                    const next = [...plans];
-                    next[idx] = { ...plan, name: e.target.value };
-                    setPlans(next);
-                  }}
-                  className="mt-1 flex h-9 w-full rounded-xl border border-input bg-background/60 px-3 text-sm"
-                />
+          {planDrafts.map((plan, idx) => {
+            const numericPrice = Number(plan.priceInput);
+            const previewPrice =
+              plan.priceInput.trim() !== "" && Number.isFinite(numericPrice)
+                ? numericPrice
+                : 0;
+            return (
+              <div
+                key={plan.id}
+                className="grid gap-3 rounded-2xl border border-border/60 bg-surface-2/50 p-3 sm:grid-cols-3"
+              >
+                <div>
+                  <label className="text-[11px] text-muted-foreground">
+                    Package name
+                  </label>
+                  <input
+                    type="text"
+                    value={plan.name}
+                    onChange={(e) => {
+                      const next = [...planDrafts];
+                      next[idx] = { ...plan, name: e.target.value };
+                      setPlanDrafts(next);
+                    }}
+                    className="mt-1 flex h-9 w-full rounded-xl border border-input bg-background/60 px-3 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-muted-foreground">
+                    Price (GH₵)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={plan.priceInput}
+                    onChange={(e) => {
+                      const cleaned = e.target.value.replace(/[^\d]/g, "");
+                      const next = [...planDrafts];
+                      next[idx] = { ...plan, priceInput: cleaned };
+                      setPlanDrafts(next);
+                    }}
+                    className="mt-1 flex h-9 w-full rounded-xl border border-input bg-background/60 px-3 text-sm tabular-nums"
+                  />
+                  <p className="mt-1 text-[10px] leading-tight text-muted-foreground tabular-nums">
+                    ≈ ₦{Math.round(previewPrice * effectiveGhsToNgn).toLocaleString()} NGN
+                    {liveGhsToNgn ? " · live rate" : ""}
+                  </p>
+                </div>
+                <div>
+                  <label className="text-[11px] text-muted-foreground">
+                    Diamonds
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={plan.creditsInput}
+                    onChange={(e) => {
+                      const cleaned = e.target.value.replace(/[^\d]/g, "");
+                      const next = [...planDrafts];
+                      next[idx] = { ...plan, creditsInput: cleaned };
+                      setPlanDrafts(next);
+                    }}
+                    className="mt-1 flex h-9 w-full rounded-xl border border-input bg-background/60 px-3 text-sm tabular-nums"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="text-[11px] text-muted-foreground">
-                  Price (GH₵)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={plan.price}
-                  onChange={(e) => {
-                    const next = [...plans];
-                    next[idx] = { ...plan, price: Number(e.target.value) || 0 };
-                    setPlans(next);
-                  }}
-                  className="mt-1 flex h-9 w-full rounded-xl border border-input bg-background/60 px-3 text-sm tabular-nums"
-                />
-                <p className="mt-1 text-[10px] leading-tight text-muted-foreground tabular-nums">
-                  ≈ ₦{Math.round((plan.price || 0) * effectiveGhsToNgn).toLocaleString()} NGN
-                  {liveGhsToNgn ? " · live rate" : ""}
-                </p>
-              </div>
-              <div>
-                <label className="text-[11px] text-muted-foreground">
-                  Diamonds
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  value={plan.credits}
-                  onChange={(e) => {
-                    const next = [...plans];
-                    next[idx] = {
-                      ...plan,
-                      credits: Math.max(1, Number(e.target.value) || 1),
-                    };
-                    setPlans(next);
-                  }}
-                  className="mt-1 flex h-9 w-full rounded-xl border border-input bg-background/60 px-3 text-sm tabular-nums"
-                />
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
         <button
           type="button"
           disabled={savingKey === "pricing"}
-          onClick={() =>
-            void savePartial("pricing", { plans }, "Diamond packages updated.")
-          }
+          onClick={handleSavePlans}
           className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-[image:var(--gradient-gold)] px-5 text-xs font-bold text-gold-foreground cursor-pointer"
         >
           {savingKey === "pricing" ? (
@@ -1415,14 +1491,11 @@ export function AdminSettingsPanel({
               Conversion rate (1 GH₵ → ₦)
             </label>
             <input
-              type="number"
-              min={1}
-              value={nigeria.fallbackRate}
+              type="text"
+              inputMode="decimal"
+              value={nigeriaRateInput}
               onChange={(e) =>
-                setNigeria({
-                  ...nigeria,
-                  fallbackRate: Number(e.target.value) || 105,
-                })
+                setNigeriaRateInput(e.target.value.replace(/[^0-9.]/g, ""))
               }
               className="mt-1 flex h-9 w-full rounded-xl border border-input bg-surface-2/60 px-3 text-sm tabular-nums"
             />
@@ -1431,13 +1504,22 @@ export function AdminSettingsPanel({
         <button
           type="button"
           disabled={savingKey === "nigeria"}
-          onClick={() =>
+          onClick={() => {
+            const parsedRate = Number(nigeriaRateInput);
+            if (
+              nigeriaRateInput.trim() === "" ||
+              !Number.isFinite(parsedRate) ||
+              parsedRate < 1
+            ) {
+              notify("error", "Enter a valid conversion rate (minimum 1).");
+              return;
+            }
             void savePartial(
               "nigeria",
-              { nigeriaManual: nigeria },
+              { nigeriaManual: { ...nigeria, fallbackRate: parsedRate } },
               "Nigeria payment details saved."
-            )
-          }
+            );
+          }}
           className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-[image:var(--gradient-gold)] px-5 text-xs font-bold text-gold-foreground cursor-pointer"
         >
           {savingKey === "nigeria" ? (
@@ -1546,12 +1628,11 @@ export function AdminSettingsPanel({
               Scroll duration (seconds)
             </label>
             <input
-              type="number"
-              min={6}
-              max={120}
-              value={ticker.speed}
+              type="text"
+              inputMode="numeric"
+              value={tickerSpeedInput}
               onChange={(e) =>
-                setTicker({ ...ticker, speed: Number(e.target.value) || 22 })
+                setTickerSpeedInput(e.target.value.replace(/[^\d]/g, ""))
               }
               className="mt-1 flex h-9 w-full rounded-xl border border-input bg-surface-2/60 px-3 text-sm"
             />
@@ -1561,12 +1642,11 @@ export function AdminSettingsPanel({
               Font size (px)
             </label>
             <input
-              type="number"
-              min={10}
-              max={24}
-              value={ticker.fontSize}
+              type="text"
+              inputMode="numeric"
+              value={tickerFontSizeInput}
               onChange={(e) =>
-                setTicker({ ...ticker, fontSize: Number(e.target.value) || 12 })
+                setTickerFontSizeInput(e.target.value.replace(/[^\d]/g, ""))
               }
               className="mt-1 flex h-9 w-full rounded-xl border border-input bg-surface-2/60 px-3 text-sm"
             />
@@ -1576,16 +1656,11 @@ export function AdminSettingsPanel({
               Letter spacing (em)
             </label>
             <input
-              type="number"
-              step="0.02"
-              min={0}
-              max={0.5}
-              value={ticker.letterSpacing}
+              type="text"
+              inputMode="decimal"
+              value={tickerLetterSpacingInput}
               onChange={(e) =>
-                setTicker({
-                  ...ticker,
-                  letterSpacing: Number(e.target.value) || 0.18,
-                })
+                setTickerLetterSpacingInput(e.target.value.replace(/[^0-9.]/g, ""))
               }
               className="mt-1 flex h-9 w-full rounded-xl border border-input bg-surface-2/60 px-3 text-sm"
             />
@@ -1638,9 +1713,43 @@ export function AdminSettingsPanel({
         <button
           type="button"
           disabled={savingKey === "ticker"}
-          onClick={() =>
-            void savePartial("ticker", { winTicker: ticker }, "Win ticker saved.")
-          }
+          onClick={() => {
+            const speed = Number(tickerSpeedInput);
+            const fontSize = Number(tickerFontSizeInput);
+            const letterSpacing = Number(tickerLetterSpacingInput);
+            if (
+              tickerSpeedInput.trim() === "" ||
+              !Number.isFinite(speed) ||
+              speed < 6 ||
+              speed > 120
+            ) {
+              notify("error", "Enter scroll duration between 6 and 120 seconds.");
+              return;
+            }
+            if (
+              tickerFontSizeInput.trim() === "" ||
+              !Number.isFinite(fontSize) ||
+              fontSize < 10 ||
+              fontSize > 24
+            ) {
+              notify("error", "Enter font size between 10 and 24 px.");
+              return;
+            }
+            if (
+              tickerLetterSpacingInput.trim() === "" ||
+              !Number.isFinite(letterSpacing) ||
+              letterSpacing < 0 ||
+              letterSpacing > 0.5
+            ) {
+              notify("error", "Enter letter spacing between 0 and 0.5 em.");
+              return;
+            }
+            void savePartial(
+              "ticker",
+              { winTicker: { ...ticker, speed, fontSize, letterSpacing } },
+              "Win ticker saved."
+            );
+          }}
           className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-[image:var(--gradient-gold)] px-5 text-xs font-bold text-gold-foreground cursor-pointer"
         >
           {savingKey === "ticker" ? (
@@ -1838,10 +1947,10 @@ export function RegistrationFeePanel({
           Fee amount (GH₵)
         </label>
         <input
-          type="number"
-          min={0}
+          type="text"
+          inputMode="numeric"
           value={amountGhs}
-          onChange={(e) => setAmountGhs(e.target.value)}
+          onChange={(e) => setAmountGhs(e.target.value.replace(/[^\d]/g, ""))}
           className="mt-1 flex h-10 w-full rounded-xl border border-input bg-surface-2/60 px-3 text-sm tabular-nums"
         />
       </div>

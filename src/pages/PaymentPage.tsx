@@ -5,14 +5,8 @@ import { Check, Copy, Loader2, Upload } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { Navbar } from "../components/Navbar";
 import { Footer } from "../components/Footer";
-import { prepareScreenshotFile } from "../utils/imageOptimizer";
+import { prepareReceiptScreenshot } from "../utils/imageOptimizer";
 import type { AllowedImageMimeType } from "../types/analysis";
-
-const ALLOWED_PROOF_MIMES: readonly AllowedImageMimeType[] = [
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-];
 
 export function PaymentPage() {
   const { user, token, siteData, refreshMe, notify } = useApp();
@@ -84,14 +78,8 @@ export function PaymentPage() {
     try {
       let screenshotBase64: string | undefined;
       let screenshotMimeType: AllowedImageMimeType | undefined;
-      if (
-        proofFile &&
-        ALLOWED_PROOF_MIMES.includes(proofFile.type as AllowedImageMimeType)
-      ) {
-        const prepared = await prepareScreenshotFile(
-          proofFile,
-          proofFile.type as AllowedImageMimeType
-        );
+      if (proofFile) {
+        const prepared = await prepareReceiptScreenshot(proofFile);
         screenshotBase64 = prepared.base64;
         screenshotMimeType = prepared.mimeType;
       }
@@ -119,7 +107,14 @@ export function PaymentPage() {
       };
 
       if (!res.ok || !data.txRef) {
-        throw new Error(data.error ?? "Could not submit your payment");
+        if (res.status === 413) {
+          throw new Error(
+            data.error ?? "Receipt screenshot is too large — try a smaller image."
+          );
+        }
+        throw new Error(
+          data.error ?? `Could not submit your payment (HTTP ${res.status})`
+        );
       }
 
       await refreshMe();

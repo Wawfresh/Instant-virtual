@@ -831,6 +831,8 @@ async function initDatabase(): Promise<void> {
             waitForConnections: true,
             connectionLimit: 10,
             queueLimit: 0,
+            enableKeepAlive: true,
+            keepAliveInitialDelay: 10000,
           });
 
     await initMysqlSchema(mysqlPool);
@@ -1134,7 +1136,13 @@ function validateImagePayload(
   rawBase64: unknown,
   rawMimeType: unknown
 ): { ok: true; base64: string; mimeType: string } | { ok: false; error: string } {
-  if (typeof rawMimeType !== "string" || !ALLOWED_MIME_TYPES.has(rawMimeType)) {
+  const normalizedMime =
+    typeof rawMimeType === "string"
+      ? rawMimeType.trim().toLowerCase() === "image/jpg"
+        ? "image/jpeg"
+        : rawMimeType.trim().toLowerCase()
+      : "";
+  if (!ALLOWED_MIME_TYPES.has(normalizedMime)) {
     return {
       ok: false,
       error: "Unsupported file format. Please upload a PNG, JPEG, or WebP screenshot.",
@@ -1157,7 +1165,7 @@ function validateImagePayload(
   return {
     ok: true,
     base64: stripped.replace(/\s+/g, ""),
-    mimeType: rawMimeType,
+    mimeType: normalizedMime,
   };
 }
 
@@ -1473,96 +1481,103 @@ async function startServer() {
 
   // Manual Diamond Package Deposit Submission (awaits admin approval)
   app.post("/api/payments", async (req: Request, res: Response) => {
-    const user = getAuthenticatedUser(req);
-    if (!user) {
-      res.status(401).json({ error: "Sign in first to purchase Diamonds." });
-      return;
-    }
-
-    const body = req.body as {
-      planId?: unknown;
-      country?: unknown;
-      senderName?: unknown;
-      senderAccount?: unknown;
-      screenshotBase64?: unknown;
-      screenshotMimeType?: unknown;
-    };
-
-    const plan = PLANS.find((p) => p.id === body?.planId);
-    if (!plan) {
-      res.status(400).json({ error: "Choose a valid Diamond package." });
-      return;
-    }
-
-    const country = body?.country === "NG" ? "NG" : "GH";
-    const senderName =
-      typeof body?.senderName === "string" ? body.senderName.trim().slice(0, 100) : "";
-    if (!senderName) {
-      res.status(400).json({ error: "Enter the sender name." });
-      return;
-    }
-
-    let screenshotUrl: string | null = null;
-    if (
-      typeof body?.screenshotBase64 === "string" &&
-      body.screenshotBase64.trim().length > 0
-    ) {
-      const validatedProof = validateImagePayload(
-        body.screenshotBase64,
-        body.screenshotMimeType
-      );
-      if (!validatedProof.ok) {
-        res.status(400).json({ error: validatedProof.error });
+    try {
+      const user = getAuthenticatedUser(req);
+      if (!user) {
+        res.status(401).json({ error: "Sign in first to purchase Diamonds." });
         return;
       }
-      screenshotUrl = `data:${validatedProof.mimeType};base64,${validatedProof.base64}`;
+
+      const body = req.body as {
+        planId?: unknown;
+        country?: unknown;
+        senderName?: unknown;
+        senderAccount?: unknown;
+        screenshotBase64?: unknown;
+        screenshotMimeType?: unknown;
+      };
+
+      const plan = PLANS.find((p) => p.id === body?.planId);
+      if (!plan) {
+        res.status(400).json({ error: "Choose a valid Diamond package." });
+        return;
+      }
+
+      const country = body?.country === "NG" ? "NG" : "GH";
+      const senderName =
+        typeof body?.senderName === "string"
+          ? body.senderName.trim().slice(0, 100)
+          : "";
+      if (!senderName) {
+        res.status(400).json({ error: "Enter the sender name." });
+        return;
+      }
+
+      let screenshotUrl: string | null = null;
+      if (
+        typeof body?.screenshotBase64 === "string" &&
+        body.screenshotBase64.trim().length > 0
+      ) {
+        const validatedProof = validateImagePayload(
+          body.screenshotBase64,
+          body.screenshotMimeType
+        );
+        if (!validatedProof.ok) {
+          res.status(400).json({ error: validatedProof.error });
+          return;
+        }
+        screenshotUrl = `data:${validatedProof.mimeType};base64,${validatedProof.base64}`;
+      }
+
+      const currency = country === "NG" ? "NGN" : "GHS";
+      const amount =
+        country === "NG"
+          ? Math.round(plan.price * NIGERIA_MANUAL.fallbackRate)
+          : plan.price;
+      const txRef = `IV-${Date.now().toString(36).toUpperCase()}-${crypto
+        .randomBytes(3)
+        .toString("hex")
+        .toUpperCase()}`;
+
+      const payment: StoredPayment = {
+        id: crypto.randomUUID(),
+        userId: user.id,
+        tx_ref: txRef,
+        kind: `${plan.name} (${plan.credits} Diamonds)`,
+        amount,
+        currency,
+        status: "pending",
+        created_at: new Date().toISOString(),
+        sender_name: senderName,
+        credits_requested: plan.credits,
+        provider: "manual",
+        admin_note: null,
+        screenshot_url: screenshotUrl,
+        credited: false,
+        confirmation_seen: false,
+      };
+
+      const list = paymentsByUser.get(user.id) ?? [];
+      list.unshift(payment);
+      paymentsByUser.set(user.id, list.slice(0, 25));
+      paymentsById.set(payment.id, payment);
+
+      addNotification(
+        user.id,
+        "Payment Submitted",
+        `${plan.credits} Diamonds from the ${plan.name} package (Ref: ${txRef}) is awaiting admin approval.`
+      );
+      await persistDatabase();
+
+      res.status(201).json({
+        txRef,
+        payment,
+        creditsLeft: user.credits,
+      });
+    } catch (err) {
+      console.error("[/api/payments] unexpected error:", err);
+      res.status(500).json({ error: "Could not submit your payment. Try again." });
     }
-
-    const currency = country === "NG" ? "NGN" : "GHS";
-    const amount =
-      country === "NG"
-        ? Math.round(plan.price * NIGERIA_MANUAL.fallbackRate)
-        : plan.price;
-    const txRef = `IV-${Date.now().toString(36).toUpperCase()}-${crypto
-      .randomBytes(3)
-      .toString("hex")
-      .toUpperCase()}`;
-
-    const payment: StoredPayment = {
-      id: crypto.randomUUID(),
-      userId: user.id,
-      tx_ref: txRef,
-      kind: `${plan.name} (${plan.credits} Diamonds)`,
-      amount,
-      currency,
-      status: "pending",
-      created_at: new Date().toISOString(),
-      sender_name: senderName,
-      credits_requested: plan.credits,
-      provider: "manual",
-      admin_note: null,
-      screenshot_url: screenshotUrl,
-      credited: false,
-      confirmation_seen: false,
-    };
-
-    const list = paymentsByUser.get(user.id) ?? [];
-    list.unshift(payment);
-    paymentsByUser.set(user.id, list.slice(0, 25));
-    paymentsById.set(payment.id, payment);
-
-    addNotification(
-      user.id,
-      "Payment Submitted",
-      `${plan.credits} Diamonds from the ${plan.name} package (Ref: ${txRef}) is awaiting admin approval.`
-    );
-    await persistDatabase();
-
-    res.status(201).json({
-      txRef,
-      payment,
-      creditsLeft: user.credits,
-    });
   });
 
   // Acknowledge that user has viewed the Payment Confirmed popup
