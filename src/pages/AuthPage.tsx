@@ -99,18 +99,6 @@ export function AuthPage() {
             </p>
           )}
 
-          {mode === "signup" && (
-            <div className="mt-4 rounded-2xl border border-gold/60 bg-gold/10 p-4 text-xs">
-              <p className="font-bold text-gold">
-                3 Free Starter Diamonds Included
-              </p>
-              <p className="mt-1 text-muted-foreground">
-                New accounts activate immediately with 3 starter Diamonds so you
-                can test live AI slip analysis right away.
-              </p>
-            </div>
-          )}
-
           {error && (
             <div
               role="alert"

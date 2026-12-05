@@ -190,11 +190,222 @@ interface StoredNotification {
 
 const usersByEmail = new Map<string, StoredUser>();
 const usersById = new Map<string, StoredUser>();
-const sessionsByToken = new Map<string, string>(); // token -> userId
+const sessionsByHash = new Map<string, { userId: string; expiresAt: number }>();
 const analysesByUser = new Map<string, StoredAnalysis[]>();
 const paymentsByUser = new Map<string, StoredPayment[]>();
 const paymentsById = new Map<string, StoredPayment>();
 const notificationsByUser = new Map<string, StoredNotification[]>();
+
+const DATA_DIR = process.env.DATA_DIR?.trim()
+  ? path.resolve(process.env.DATA_DIR.trim())
+  : path.resolve(__dirname, "data");
+const DB_FILE = path.join(DATA_DIR, "database.json");
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+let lastSyncedMtimeMs = 0;
+
+interface PersistedDatabase {
+  version: 1;
+  users: StoredUser[];
+  sessions: Array<{ tokenHash: string; userId: string; expiresAt: number }>;
+  analyses: Record<string, StoredAnalysis[]>;
+  payments: Record<string, StoredPayment[]>;
+  notifications: Record<string, StoredNotification[]>;
+  settings: {
+    plans: typeof PLANS;
+    winTicker: typeof WIN_TICKER;
+    contactAdmin: typeof CONTACT_ADMIN;
+    ghanaManual: typeof GHANA_MANUAL;
+    nigeriaManual: typeof NIGERIA_MANUAL;
+    shinobiPay: typeof SHINOBI_PAY_STATE;
+    registrationFee: typeof REGISTRATION_FEE_STATE;
+  };
+}
+
+function hashSessionToken(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+function applyLoadedDatabase(parsed: Partial<PersistedDatabase>) {
+  usersByEmail.clear();
+  usersById.clear();
+  sessionsByHash.clear();
+  analysesByUser.clear();
+  paymentsByUser.clear();
+  paymentsById.clear();
+  notificationsByUser.clear();
+
+  if (Array.isArray(parsed.users)) {
+    for (const u of parsed.users) {
+      if (!u || typeof u.id !== "string" || typeof u.email !== "string") continue;
+      const email = u.email.trim().toLowerCase();
+      const normalized: StoredUser = { ...u, email };
+      usersByEmail.set(email, normalized);
+      usersById.set(normalized.id, normalized);
+    }
+  }
+
+  const now = Date.now();
+  if (Array.isArray(parsed.sessions)) {
+    for (const s of parsed.sessions) {
+      if (
+        s &&
+        typeof s.tokenHash === "string" &&
+        typeof s.userId === "string" &&
+        typeof s.expiresAt === "number" &&
+        s.expiresAt > now &&
+        usersById.has(s.userId)
+      ) {
+        sessionsByHash.set(s.tokenHash, {
+          userId: s.userId,
+          expiresAt: s.expiresAt,
+        });
+      }
+    }
+  }
+
+  if (parsed.analyses && typeof parsed.analyses === "object") {
+    for (const [uid, list] of Object.entries(parsed.analyses)) {
+      if (Array.isArray(list)) analysesByUser.set(uid, list);
+    }
+  }
+
+  if (parsed.payments && typeof parsed.payments === "object") {
+    for (const [uid, list] of Object.entries(parsed.payments)) {
+      if (!Array.isArray(list)) continue;
+      paymentsByUser.set(uid, list);
+      for (const p of list) {
+        if (p && typeof p.id === "string") {
+          paymentsById.set(p.id, p);
+        }
+      }
+    }
+  }
+
+  if (parsed.notifications && typeof parsed.notifications === "object") {
+    for (const [uid, list] of Object.entries(parsed.notifications)) {
+      if (Array.isArray(list)) notificationsByUser.set(uid, list);
+    }
+  }
+
+  if (parsed.settings && typeof parsed.settings === "object") {
+    const s = parsed.settings;
+    if (Array.isArray(s.plans) && s.plans.length > 0) {
+      PLANS.splice(0, PLANS.length, ...s.plans);
+    }
+    if (s.winTicker && typeof s.winTicker === "object") {
+      Object.assign(WIN_TICKER, s.winTicker);
+    }
+    if (s.contactAdmin && typeof s.contactAdmin === "object") {
+      Object.assign(CONTACT_ADMIN, s.contactAdmin);
+    }
+    if (s.ghanaManual && typeof s.ghanaManual === "object") {
+      Object.assign(GHANA_MANUAL, s.ghanaManual);
+    }
+    if (s.nigeriaManual && typeof s.nigeriaManual === "object") {
+      Object.assign(NIGERIA_MANUAL, s.nigeriaManual);
+    }
+    if (s.shinobiPay && typeof s.shinobiPay === "object") {
+      Object.assign(SHINOBI_PAY_STATE, s.shinobiPay);
+    }
+    if (s.registrationFee && typeof s.registrationFee === "object") {
+      Object.assign(REGISTRATION_FEE_STATE, s.registrationFee);
+    }
+  }
+}
+
+function loadDatabase(): void {
+  if (!fs.existsSync(DB_FILE)) return;
+  try {
+    const stat = fs.statSync(DB_FILE);
+    const raw = fs.readFileSync(DB_FILE, "utf8");
+    const parsed = JSON.parse(raw) as Partial<PersistedDatabase>;
+    applyLoadedDatabase(parsed);
+    lastSyncedMtimeMs = stat.mtimeMs;
+  } catch (err) {
+    console.error("[db] Failed to load database.json:", err);
+  }
+}
+
+function syncDatabaseIfChanged(): void {
+  try {
+    if (!fs.existsSync(DB_FILE)) return;
+    const stat = fs.statSync(DB_FILE);
+    if (stat.mtimeMs !== lastSyncedMtimeMs) {
+      loadDatabase();
+    }
+  } catch (err) {
+    console.error("[db] Failed to check database.json mtime:", err);
+  }
+}
+
+function persistDatabase(): void {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+    const now = Date.now();
+    const sessions: PersistedDatabase["sessions"] = [];
+    for (const [tokenHash, entry] of sessionsByHash.entries()) {
+      if (entry.expiresAt > now) {
+        sessions.push({
+          tokenHash,
+          userId: entry.userId,
+          expiresAt: entry.expiresAt,
+        });
+      } else {
+        sessionsByHash.delete(tokenHash);
+      }
+    }
+
+    const payload: PersistedDatabase = {
+      version: 1,
+      users: Array.from(usersById.values()),
+      sessions,
+      analyses: Object.fromEntries(analysesByUser.entries()),
+      payments: Object.fromEntries(paymentsByUser.entries()),
+      notifications: Object.fromEntries(notificationsByUser.entries()),
+      settings: {
+        plans: PLANS,
+        winTicker: WIN_TICKER,
+        contactAdmin: CONTACT_ADMIN,
+        ghanaManual: GHANA_MANUAL,
+        nigeriaManual: NIGERIA_MANUAL,
+        shinobiPay: SHINOBI_PAY_STATE,
+        registrationFee: REGISTRATION_FEE_STATE,
+      },
+    };
+
+    const tmpFile = path.join(
+      DATA_DIR,
+      `database.${process.pid}.${Date.now()}.tmp`
+    );
+    fs.writeFileSync(tmpFile, JSON.stringify(payload, null, 2), {
+      mode: 0o600,
+    });
+    fs.renameSync(tmpFile, DB_FILE);
+    lastSyncedMtimeMs = fs.statSync(DB_FILE).mtimeMs;
+  } catch (err) {
+    console.error("[db] Failed to persist database.json:", err);
+  }
+}
+
+function initDatabase(): void {
+  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  if (fs.existsSync(DB_FILE)) {
+    loadDatabase();
+  } else {
+    persistDatabase();
+  }
+}
+
+function createSession(userId: string): string {
+  const token = crypto.randomBytes(32).toString("hex");
+  const tokenHash = hashSessionToken(token);
+  sessionsByHash.set(tokenHash, {
+    userId,
+    expiresAt: Date.now() + SESSION_TTL_MS,
+  });
+  persistDatabase();
+  return token;
+}
 
 function hashPassword(password: string, salt?: string): { salt: string; hash: string } {
   const actualSalt = salt ?? crypto.randomBytes(16).toString("hex");
@@ -237,6 +448,7 @@ function ensureEnvOwnerUser(email: string, password: string): StoredUser {
     existing.is_active = true;
     existing.is_suspended = false;
     existing.last_active_at = new Date().toISOString();
+    persistDatabase();
     return existing;
   }
   const { salt, hash } = hashPassword(password);
@@ -259,6 +471,7 @@ function ensureEnvOwnerUser(email: string, password: string): StoredUser {
   usersById.set(owner.id, owner);
   analysesByUser.set(owner.id, []);
   paymentsByUser.set(owner.id, []);
+  persistDatabase();
   return owner;
 }
 
@@ -291,11 +504,22 @@ function getAuthenticatedUser(req: Request): StoredUser | null {
   if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
   const token = authHeader.slice(7).trim();
   if (!token) return null;
-  const userId = sessionsByToken.get(token);
-  if (!userId) return null;
-  const user = usersById.get(userId) ?? null;
+  const tokenHash = hashSessionToken(token);
+  const session = sessionsByHash.get(tokenHash);
+  if (!session) return null;
+  if (session.expiresAt <= Date.now()) {
+    sessionsByHash.delete(tokenHash);
+    persistDatabase();
+    return null;
+  }
+  const user = usersById.get(session.userId) ?? null;
   if (user) {
-    user.last_active_at = new Date().toISOString();
+    const nowMs = Date.now();
+    const lastMs = Date.parse(user.last_active_at || "");
+    user.last_active_at = new Date(nowMs).toISOString();
+    if (!Number.isFinite(lastMs) || nowMs - lastMs > 60_000) {
+      persistDatabase();
+    }
   }
   return user;
 }
@@ -470,8 +694,13 @@ function validateImagePayload(
 }
 
 async function startServer() {
+  initDatabase();
   const app = express();
   app.use(express.json({ limit: "25mb" }));
+  app.use("/api", (_req: Request, _res: Response, next: NextFunction) => {
+    syncDatabaseIfChanged();
+    next();
+  });
 
   // Health route
   app.get("/api/health", (_req: Request, res: Response) => {
@@ -537,7 +766,7 @@ async function startServer() {
       role: "member",
       passwordSalt: salt,
       passwordHash: hash,
-      credits: 3, // Welcome starter Diamonds so new members can test AI analysis immediately
+      credits: 0,
       is_verified: true,
       is_active: true,
       is_suspended: false,
@@ -552,11 +781,10 @@ async function startServer() {
     addNotification(
       id,
       "Welcome to the Vault",
-      "Your account is active with 3 starter Diamonds ready for AI slip analysis."
+      "Your account is active. Buy a Diamond package to unlock live AI slip analysis."
     );
 
-    const token = crypto.randomBytes(32).toString("hex");
-    sessionsByToken.set(token, id);
+    const token = createSession(id);
 
     res.status(201).json({
       token,
@@ -579,8 +807,7 @@ async function startServer() {
         return;
       }
       const owner = ensureEnvOwnerUser(envAdmin.email, envAdmin.password);
-      const token = crypto.randomBytes(32).toString("hex");
-      sessionsByToken.set(token, owner.id);
+      const token = createSession(owner.id);
       res.status(200).json({
         token,
         user: toPublicUser(owner),
@@ -595,8 +822,7 @@ async function startServer() {
     }
 
     user.last_active_at = new Date().toISOString();
-    const token = crypto.randomBytes(32).toString("hex");
-    sessionsByToken.set(token, user.id);
+    const token = createSession(user.id);
 
     res.status(200).json({
       token,
@@ -608,7 +834,10 @@ async function startServer() {
   app.post("/api/auth/logout", (req: Request, res: Response) => {
     const authHeader = req.headers.authorization;
     if (authHeader?.startsWith("Bearer ")) {
-      sessionsByToken.delete(authHeader.slice(7).trim());
+      const tokenHash = hashSessionToken(authHeader.slice(7).trim());
+      if (sessionsByHash.delete(tokenHash)) {
+        persistDatabase();
+      }
     }
     res.status(200).json({ ok: true });
   });
@@ -640,6 +869,7 @@ async function startServer() {
     for (const item of list) {
       item.read = true;
     }
+    persistDatabase();
     res.status(200).json({ ok: true });
   });
 
@@ -740,6 +970,7 @@ async function startServer() {
         const existing = analysesByUser.get(user.id) ?? [];
         existing.unshift(record);
         analysesByUser.set(user.id, existing.slice(0, 25));
+        persistDatabase();
       }
 
       res.status(200).json({
@@ -836,6 +1067,7 @@ async function startServer() {
       "Diamonds Credited",
       `${plan.credits} Diamonds from the ${plan.name} package (Ref: ${txRef}) were added to your wallet.`
     );
+    persistDatabase();
 
     res.status(201).json({
       txRef,
@@ -917,8 +1149,7 @@ async function startServer() {
     analysesByUser.set(id, []);
     paymentsByUser.set(id, []);
 
-    const token = crypto.randomBytes(32).toString("hex");
-    sessionsByToken.set(token, id);
+    const token = createSession(id);
 
     res.status(201).json({
       token,
@@ -940,8 +1171,7 @@ async function startServer() {
         return;
       }
       const owner = ensureEnvOwnerUser(envAdmin.email, envAdmin.password);
-      const token = crypto.randomBytes(32).toString("hex");
-      sessionsByToken.set(token, owner.id);
+      const token = createSession(owner.id);
       res.status(200).json({ token, user: toPublicUser(owner) });
       return;
     }
@@ -957,8 +1187,7 @@ async function startServer() {
     }
 
     user.last_active_at = new Date().toISOString();
-    const token = crypto.randomBytes(32).toString("hex");
-    sessionsByToken.set(token, user.id);
+    const token = createSession(user.id);
     res.status(200).json({ token, user: toPublicUser(user) });
   });
 
@@ -1030,6 +1259,7 @@ async function startServer() {
       }
     }
 
+    persistDatabase();
     res.status(200).json({ payment });
   });
 
@@ -1094,6 +1324,7 @@ async function startServer() {
     usersById.set(id, created);
     analysesByUser.set(id, []);
     paymentsByUser.set(id, []);
+    persistDatabase();
 
     res.status(201).json({ user: toPublicUser(created) });
   });
@@ -1188,6 +1419,7 @@ async function startServer() {
       target.passwordHash = hash;
     }
 
+    persistDatabase();
     res.status(200).json({ user: toPublicUser(target) });
   });
 
@@ -1311,6 +1543,7 @@ async function startServer() {
       }
     }
 
+    persistDatabase();
     res.status(200).json({ settings: buildAdminSettingsPayload() });
   });
 

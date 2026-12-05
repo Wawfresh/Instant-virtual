@@ -416,7 +416,7 @@ export function MemberManager({
   const [newEmail, setNewEmail] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [newRole, setNewRole] = useState<"member" | "admin">("member");
-  const [newCredits, setNewCredits] = useState("3");
+  const [newCredits, setNewCredits] = useState("0");
   const [creating, setCreating] = useState(false);
 
   // Edit member modal
@@ -522,7 +522,7 @@ export function MemberManager({
       setNewEmail("");
       setNewPassword("");
       setNewRole("member");
-      setNewCredits("3");
+      setNewCredits("0");
       await onMutated();
     } catch (err) {
       notify("error", err instanceof Error ? err.message : "Creation failed.");
