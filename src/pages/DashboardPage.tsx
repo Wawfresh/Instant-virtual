@@ -19,14 +19,11 @@ import { Footer } from "../components/Footer";
 import { PricingSection } from "../components/PricingSection";
 import { FixtureDisplay, splitFixtureTeams } from "../components/FixtureDisplay";
 import { prepareScreenshotFile } from "../utils/imageOptimizer";
-import type { AllowedImageMimeType } from "../types/analysis";
+import {
+  resolveSupportedSlipMime,
+  submitSlipForAnalysis,
+} from "../utils/analyzeSlipClient";
 import type { PlanPackage, SlipAnalysisResult } from "../types/site";
-
-const ALLOWED_MIMES: readonly AllowedImageMimeType[] = [
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-];
 
 export function DashboardPage() {
   const {
@@ -113,16 +110,21 @@ export function DashboardPage() {
 
   const runSlipAnalysis = async (file: File | undefined | null) => {
     if (!file) return;
-    if (!ALLOWED_MIMES.includes(file.type as AllowedImageMimeType)) {
+    const supportedMime = resolveSupportedSlipMime(file);
+    if (!supportedMime) {
       setUploadError("Unsupported file — upload a PNG, JPG, or WebP screenshot.");
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      setUploadError("Image is too large — keep it under 5MB.");
+    if (file.size > 15 * 1024 * 1024) {
+      setUploadError("Image is too large — keep it under 15MB.");
       return;
     }
     if (!hasCredits) {
       setUploadError("Insufficient Diamonds. Buy Diamonds to continue.");
+      return;
+    }
+    if (!token) {
+      setUploadError("Sign in again to continue.");
       return;
     }
 
@@ -132,33 +134,14 @@ export function DashboardPage() {
     setAnalyzing(true);
 
     try {
-      const prepared = await prepareScreenshotFile(
-        file,
-        file.type as AllowedImageMimeType
-      );
+      const prepared = await prepareScreenshotFile(file, supportedMime);
       setPreviewUrl(prepared.previewUrl);
 
-      const res = await fetch("/api/analyze-slip", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          base64: prepared.base64,
-          mimeType: prepared.mimeType,
-        }),
-      });
-
-      const data = (await res.json().catch(() => ({}))) as {
-        result?: SlipAnalysisResult;
-        creditsLeft?: number;
-        error?: string;
-      };
-
-      if (!res.ok || !data.result) {
-        throw new Error(data.error ?? "Analysis failed.");
-      }
+      const data = await submitSlipForAnalysis(
+        token,
+        prepared.base64,
+        prepared.mimeType
+      );
 
       setLatestResult(data.result);
       if (typeof data.creditsLeft === "number") {

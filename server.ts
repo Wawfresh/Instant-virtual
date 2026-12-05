@@ -1362,6 +1362,316 @@ async function startServer() {
     res.status(200).json({ ok: true });
   });
 
+  type AnalysisJob = {
+    id: string;
+    userId: string;
+    clientRequestId: string | null;
+    status: "processing" | "completed" | "failed";
+    createdAt: number;
+    result?: StoredAnalysis["result"];
+    confidence?: number;
+    creditsLeft?: number;
+    analysis?: StoredAnalysis | null;
+    error?: string;
+  };
+
+  const analysisJobs = new Map<string, AnalysisJob>();
+  const analysisJobByUserNonce = new Map<string, string>();
+  const ANALYSIS_JOB_TTL_MS = 10 * 60 * 1000;
+
+  const pruneAnalysisJobs = () => {
+    const cutoff = Date.now() - ANALYSIS_JOB_TTL_MS;
+    for (const [jobId, job] of analysisJobs.entries()) {
+      if (job.createdAt < cutoff) {
+        analysisJobs.delete(jobId);
+        if (job.clientRequestId) {
+          analysisJobByUserNonce.delete(`${job.userId}:${job.clientRequestId}`);
+        }
+      }
+    }
+    if (analysisJobs.size > 400) {
+      const oldestKey = analysisJobs.keys().next().value;
+      if (oldestKey) {
+        const old = analysisJobs.get(oldestKey);
+        analysisJobs.delete(oldestKey);
+        if (old?.clientRequestId) {
+          analysisJobByUserNonce.delete(`${old.userId}:${old.clientRequestId}`);
+        }
+      }
+    }
+  };
+
+  const formatGeminiSlipError = (err: unknown): { statusCode: number; message: string } => {
+    const errorObj = err as { status?: number; code?: number; message?: string };
+    const status = errorObj?.status ?? errorObj?.code;
+    const message = String(errorObj?.message ?? "Analysis failed");
+    if (status === 403 || status === 401 || /API_KEY_INVALID|PERMISSION_DENIED/i.test(message)) {
+      return {
+        statusCode: 403,
+        message: "Gemini API key rejected. Verify GEMINI_API_KEY in Settings > Secrets.",
+      };
+    }
+    if (status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(message)) {
+      return {
+        statusCode: 429,
+        message: "Gemini API quota reached. Please wait a moment and try again.",
+      };
+    }
+    console.error("[/api/analyze-slip] error:", status, message);
+    return {
+      statusCode: 500,
+      message: "Could not complete slip analysis. Try again.",
+    };
+  };
+
+  const executeSlipAnalysis = async (
+    ai: GoogleGenAI,
+    user: StoredUser,
+    validated: { base64: string; mimeType: string }
+  ): Promise<
+    | {
+        ok: true;
+        result: StoredAnalysis["result"];
+        confidence: number;
+        creditsLeft: number;
+        analysis: StoredAnalysis | null;
+      }
+    | { ok: false; statusCode: number; error: string }
+  > => {
+    const response = await generateWithRetry(() =>
+      ai.models.generateContent({
+        model: MODEL_NAME,
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                data: validated.base64,
+                mimeType: validated.mimeType,
+              },
+            },
+            {
+              text: "Read this SportyBet Instant Football / virtual sports screenshot. If at least 2 fixtures are clearly readable, return enough_games=true with your Top 2 highest-conviction picks (fixture, market, prediction, odds, confidence, reason) and overall confidence. Otherwise set enough_games=false and return an empty picks array.",
+            },
+          ],
+        },
+        config: {
+          systemInstruction: SLIP_SYSTEM_INSTRUCTION,
+          responseMimeType: "application/json",
+          responseSchema: slipResponseSchema,
+          thinkingConfig: {
+            thinkingLevel: ThinkingLevel.LOW,
+          },
+        },
+      })
+    );
+
+    const rawText = response.text?.trim();
+    if (!rawText) {
+      return {
+        ok: false,
+        statusCode: 502,
+        error: "AI engine returned an empty response. Upload a sharper screenshot.",
+      };
+    }
+
+    const cleaned = rawText
+      .replace(/^```json\s*/i, "")
+      .replace(/^```\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
+
+    const parsed = JSON.parse(cleaned) as StoredAnalysis["result"];
+    const picks = Array.isArray(parsed.picks) ? parsed.picks.slice(0, 2) : [];
+    const enoughGames = Boolean(parsed.enough_games) && picks.length >= 2;
+    const overallConfidence = enoughGames
+      ? Math.max(50, Math.min(96, Math.round(Number(parsed.confidence) || 78)))
+      : 0;
+
+    const normalizedResult: StoredAnalysis["result"] = {
+      enough_games: enoughGames,
+      confidence: overallConfidence,
+      picks: enoughGames ? picks : [],
+    };
+
+    let record: StoredAnalysis | null = null;
+    if (enoughGames) {
+      if (user.credits < 1) {
+        return {
+          ok: false,
+          statusCode: 402,
+          error: "Insufficient Diamonds. Buy Diamonds to continue.",
+        };
+      }
+      user.credits = Math.max(0, user.credits - 1);
+      record = {
+        id: crypto.randomUUID(),
+        userId: user.id,
+        created_at: new Date().toISOString(),
+        confidence: overallConfidence,
+        result: normalizedResult,
+      };
+      const existing = analysesByUser.get(user.id) ?? [];
+      existing.unshift(record);
+      analysesByUser.set(user.id, existing.slice(0, 25));
+      await persistDatabase();
+    }
+
+    return {
+      ok: true,
+      result: normalizedResult,
+      confidence: overallConfidence,
+      creditsLeft: user.credits,
+      analysis: record,
+    };
+  };
+
+  // Start async AI Slip Analysis job (prevents reverse-proxy / Safari idle timeouts)
+  app.post("/api/analyze-slip/start", (req: Request, res: Response) => {
+    try {
+      const user = getAuthenticatedUser(req);
+      if (!user) {
+        res.status(401).json({ error: "Sign in first to run AI slip analysis." });
+        return;
+      }
+
+      pruneAnalysisJobs();
+
+      const body = req.body as {
+        base64?: unknown;
+        mimeType?: unknown;
+        clientRequestId?: unknown;
+      };
+
+      const clientRequestId =
+        typeof body?.clientRequestId === "string" && body.clientRequestId.trim().length > 0
+          ? body.clientRequestId.trim().slice(0, 80)
+          : null;
+
+      if (clientRequestId) {
+        const existingJobId = analysisJobByUserNonce.get(`${user.id}:${clientRequestId}`);
+        const existingJob = existingJobId ? analysisJobs.get(existingJobId) : undefined;
+        if (existingJob) {
+          if (existingJob.status === "completed") {
+            res.status(200).json({
+              jobId: existingJob.id,
+              status: existingJob.status,
+              result: existingJob.result,
+              confidence: existingJob.confidence,
+              creditsLeft: existingJob.creditsLeft,
+              analysis: existingJob.analysis,
+            });
+            return;
+          }
+          res.status(202).json({
+            jobId: existingJob.id,
+            status: existingJob.status,
+          });
+          return;
+        }
+      }
+
+      if (user.credits < 1) {
+        res.status(402).json({ error: "Insufficient Diamonds. Buy Diamonds to continue." });
+        return;
+      }
+
+      const validated = validateImagePayload(body?.base64, body?.mimeType);
+      if (!validated.ok) {
+        res.status(400).json({ error: validated.error });
+        return;
+      }
+
+      let ai: GoogleGenAI;
+      try {
+        ai = getGeminiClient();
+      } catch {
+        res.status(500).json({
+          error: "GEMINI_API_KEY is not configured on the server.",
+        });
+        return;
+      }
+
+      const jobId = crypto.randomUUID();
+      const job: AnalysisJob = {
+        id: jobId,
+        userId: user.id,
+        clientRequestId,
+        status: "processing",
+        createdAt: Date.now(),
+      };
+      analysisJobs.set(jobId, job);
+      if (clientRequestId) {
+        analysisJobByUserNonce.set(`${user.id}:${clientRequestId}`, jobId);
+      }
+
+      void (async () => {
+        try {
+          const outcome = await executeSlipAnalysis(ai, user, validated);
+          if (!outcome.ok) {
+            job.status = "failed";
+            job.error = outcome.error;
+            return;
+          }
+          job.status = "completed";
+          job.result = outcome.result;
+          job.confidence = outcome.confidence;
+          job.creditsLeft = outcome.creditsLeft;
+          job.analysis = outcome.analysis;
+        } catch (err) {
+          const formatted = formatGeminiSlipError(err);
+          job.status = "failed";
+          job.error = formatted.message;
+        }
+      })();
+
+      res.status(202).json({
+        jobId,
+        status: "processing",
+      });
+    } catch (err) {
+      console.error("[/api/analyze-slip/start] unexpected error:", err);
+      res.status(500).json({ error: "Could not start slip analysis. Try again." });
+    }
+  });
+
+  // Poll async AI Slip Analysis status
+  app.get("/api/analyze-slip/status/:jobId", (req: Request, res: Response) => {
+    const user = getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ error: "Not authenticated." });
+      return;
+    }
+
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+    const jobId = String(req.params.jobId ?? "");
+    const job = analysisJobs.get(jobId);
+    if (!job || job.userId !== user.id) {
+      res.status(404).json({ error: "Analysis session expired. Please submit again." });
+      return;
+    }
+
+    if (job.status === "processing") {
+      res.status(200).json({ status: "processing" });
+      return;
+    }
+
+    if (job.status === "failed") {
+      res.status(200).json({
+        status: "failed",
+        error: job.error ?? "Could not complete slip analysis. Try again.",
+      });
+      return;
+    }
+
+    res.status(200).json({
+      status: "completed",
+      result: job.result,
+      confidence: job.confidence,
+      creditsLeft: job.creditsLeft,
+      analysis: job.analysis,
+    });
+  });
+
   // Authenticated AI Slip Analysis (Gemini Multimodal)
   app.post("/api/analyze-slip", async (req: Request, res: Response) => {
     const user = getAuthenticatedUser(req);
@@ -1392,100 +1702,21 @@ async function startServer() {
     }
 
     try {
-      const response = await generateWithRetry(() =>
-        ai.models.generateContent({
-          model: MODEL_NAME,
-          contents: {
-            parts: [
-              {
-                inlineData: {
-                  data: validated.base64,
-                  mimeType: validated.mimeType,
-                },
-              },
-              {
-                text: "Read this SportyBet Instant Football / virtual sports screenshot. If at least 2 fixtures are clearly readable, return enough_games=true with your Top 2 highest-conviction picks (fixture, market, prediction, odds, confidence, reason) and overall confidence. Otherwise set enough_games=false and return an empty picks array.",
-              },
-            ],
-          },
-          config: {
-            systemInstruction: SLIP_SYSTEM_INSTRUCTION,
-            responseMimeType: "application/json",
-            responseSchema: slipResponseSchema,
-            thinkingConfig: {
-              thinkingLevel: ThinkingLevel.MEDIUM,
-            },
-          },
-        })
-      );
-
-      const rawText = response.text?.trim();
-      if (!rawText) {
-        res.status(502).json({
-          error: "AI engine returned an empty response. Upload a sharper screenshot.",
-        });
+      const outcome = await executeSlipAnalysis(ai, user, validated);
+      if (!outcome.ok) {
+        res.status(outcome.statusCode).json({ error: outcome.error });
         return;
-      }
-
-      const cleaned = rawText
-        .replace(/^```json\s*/i, "")
-        .replace(/^```\s*/i, "")
-        .replace(/\s*```$/i, "")
-        .trim();
-
-      const parsed = JSON.parse(cleaned) as StoredAnalysis["result"];
-      const picks = Array.isArray(parsed.picks) ? parsed.picks.slice(0, 2) : [];
-      const enoughGames = Boolean(parsed.enough_games) && picks.length >= 2;
-      const overallConfidence = enoughGames
-        ? Math.max(50, Math.min(96, Math.round(Number(parsed.confidence) || 78)))
-        : 0;
-
-      const normalizedResult: StoredAnalysis["result"] = {
-        enough_games: enoughGames,
-        confidence: overallConfidence,
-        picks: enoughGames ? picks : [],
-      };
-
-      let record: StoredAnalysis | null = null;
-      if (enoughGames) {
-        user.credits = Math.max(0, user.credits - 1);
-        record = {
-          id: crypto.randomUUID(),
-          userId: user.id,
-          created_at: new Date().toISOString(),
-          confidence: overallConfidence,
-          result: normalizedResult,
-        };
-        const existing = analysesByUser.get(user.id) ?? [];
-        existing.unshift(record);
-        analysesByUser.set(user.id, existing.slice(0, 25));
-        await persistDatabase();
       }
 
       res.status(200).json({
-        result: normalizedResult,
-        confidence: overallConfidence,
-        creditsLeft: user.credits,
-        analysis: record,
+        result: outcome.result,
+        confidence: outcome.confidence,
+        creditsLeft: outcome.creditsLeft,
+        analysis: outcome.analysis,
       });
     } catch (err: unknown) {
-      const errorObj = err as { status?: number; code?: number; message?: string };
-      const status = errorObj?.status ?? errorObj?.code;
-      const message = String(errorObj?.message ?? "Analysis failed");
-      if (status === 403 || status === 401 || /API_KEY_INVALID|PERMISSION_DENIED/i.test(message)) {
-        res.status(403).json({
-          error: "Gemini API key rejected. Verify GEMINI_API_KEY in Settings > Secrets.",
-        });
-        return;
-      }
-      if (status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(message)) {
-        res.status(429).json({
-          error: "Gemini API quota reached. Please wait a moment and try again.",
-        });
-        return;
-      }
-      console.error("[/api/analyze-slip] error:", status, message);
-      res.status(500).json({ error: "Could not complete slip analysis. Try again." });
+      const formatted = formatGeminiSlipError(err);
+      res.status(formatted.statusCode).json({ error: formatted.message });
     }
   });
 

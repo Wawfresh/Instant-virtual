@@ -6,14 +6,11 @@ import { Navbar } from "../components/Navbar";
 import { Footer } from "../components/Footer";
 import { FixtureDisplay, splitFixtureTeams } from "../components/FixtureDisplay";
 import { prepareScreenshotFile } from "../utils/imageOptimizer";
-import type { AllowedImageMimeType } from "../types/analysis";
+import {
+  resolveSupportedSlipMime,
+  submitSlipForAnalysis,
+} from "../utils/analyzeSlipClient";
 import type { SlipAnalysisResult } from "../types/site";
-
-const ALLOWED_MIMES: readonly AllowedImageMimeType[] = [
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-];
 
 export function AnalysisPage() {
   const { user, token, refreshMe, updateCreditsLocally, notify } = useApp();
@@ -30,6 +27,14 @@ export function AnalysisPage() {
     }
   }, [user, navigate]);
 
+  useEffect(() => {
+    return () => {
+      if (previewUrl && previewUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
+
   if (!user) return null;
 
   const credits = user.credits;
@@ -37,12 +42,13 @@ export function AnalysisPage() {
 
   const handleFileChange = (selected: File | null) => {
     if (!selected) return;
-    if (!ALLOWED_MIMES.includes(selected.type as AllowedImageMimeType)) {
+    const supportedMime = resolveSupportedSlipMime(selected);
+    if (!supportedMime) {
       notify("error", "Upload a PNG, JPEG, or WebP image file");
       return;
     }
-    if (selected.size > 5 * 1024 * 1024) {
-      notify("error", "Image must be under 5MB");
+    if (selected.size > 15 * 1024 * 1024) {
+      notify("error", "Image must be under 15MB");
       return;
     }
     setFile(selected);
@@ -55,36 +61,28 @@ export function AnalysisPage() {
       notify("error", "Select a slip image first");
       return;
     }
+    const supportedMime = resolveSupportedSlipMime(file);
+    if (!supportedMime) {
+      notify("error", "Upload a PNG, JPEG, or WebP image file");
+      return;
+    }
     if (!hasCredits) {
       notify("error", "Insufficient Diamonds");
+      return;
+    }
+    if (!token) {
+      notify("error", "Sign in again to continue");
       return;
     }
 
     setPending(true);
     try {
-      const prepared = await prepareScreenshotFile(
-        file,
-        file.type as AllowedImageMimeType
+      const prepared = await prepareScreenshotFile(file, supportedMime);
+      const data = await submitSlipForAnalysis(
+        token,
+        prepared.base64,
+        prepared.mimeType
       );
-      const res = await fetch("/api/analyze-slip", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          base64: prepared.base64,
-          mimeType: prepared.mimeType,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        result?: SlipAnalysisResult;
-        creditsLeft?: number;
-        error?: string;
-      };
-      if (!res.ok || !data.result) {
-        throw new Error(data.error ?? "Analysis failed");
-      }
 
       setResult(data.result);
       if (typeof data.creditsLeft === "number") {
@@ -148,7 +146,7 @@ export function AnalysisPage() {
               {file ? file.name : "Upload your betting slip"}
             </span>
             <span className="text-xs text-muted-foreground">
-              PNG or JPG, max 5MB
+              PNG, JPG, or WebP · max 15MB
             </span>
           </label>
           <input
