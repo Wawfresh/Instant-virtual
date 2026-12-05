@@ -351,10 +351,10 @@ export function AdminPage() {
   ];
 
   return (
-    <div className="relative min-h-screen">
+    <div className="relative min-h-screen overflow-x-clip">
       <Navbar />
 
-      <main className="mx-auto max-w-6xl px-4 py-10 vault-bg">
+      <main className="mx-auto max-w-6xl overflow-x-clip px-4 py-10 vault-bg">
         {/* Top Title Row */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="display text-4xl sm:text-5xl">
@@ -404,7 +404,7 @@ export function AdminPage() {
         <div className="mt-6">
           <div
             role="tablist"
-            className="inline-flex h-10 flex-wrap items-center justify-center rounded-xl bg-surface-2/80 p-1 text-muted-foreground"
+            className="inline-flex h-auto min-h-10 max-w-full flex-wrap items-center justify-center rounded-xl bg-surface-2/80 p-1 text-muted-foreground"
           >
             {tabs.map((tab) => {
               const active = activeTab === tab.id;

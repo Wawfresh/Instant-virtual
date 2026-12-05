@@ -94,7 +94,7 @@ const WIN_TICKER = {
 
 const CONTACT_ADMIN = {
   label: "Contact Admin on Telegram",
-  url: "https://t.me/",
+  url: "https://t.me/stanleyvirtual",
   enabled: true,
 };
 
@@ -1191,10 +1191,20 @@ async function startServer() {
 
   // Public site configuration matching virtualspredictor.com
   app.get("/api/public/site", (_req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+    const contactUrl =
+      !CONTACT_ADMIN.url || CONTACT_ADMIN.url.trim() === "https://t.me/"
+        ? "https://t.me/stanleyvirtual"
+        : CONTACT_ADMIN.url;
     res.json({
       plans: PLANS.filter((p) => p.active),
       winTicker: WIN_TICKER,
-      contactAdmin: CONTACT_ADMIN,
+      contactAdmin: {
+        ...CONTACT_ADMIN,
+        url: contactUrl,
+      },
+      ghanaManual: GHANA_MANUAL,
+      nigeriaManual: NIGERIA_MANUAL,
       images: {
         emblem: "/assets/instant-football-emblem.png",
         heroPreview: "/assets/hero-preview.png",

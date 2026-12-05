@@ -25,7 +25,7 @@ export function PhoneMockup({ plan, fallbackImage }: PhoneMockupProps) {
 
   return (
     <div
-      className={`relative mx-auto w-[172px] rounded-[2rem] border-2 ${styles.ring} bg-surface p-1.5 smooth ${styles.glow} sm:w-[196px]`}
+      className={`relative mx-auto w-[148px] max-w-full rounded-[1.85rem] border-2 ${styles.ring} bg-surface p-1.5 smooth ${styles.glow} min-[390px]:w-[164px] sm:w-[196px] sm:rounded-[2rem]`}
       style={{
         transform: plan ? "translateY(-8px) scale(1.02)" : undefined,
       }}

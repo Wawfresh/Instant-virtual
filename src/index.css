@@ -140,13 +140,17 @@ html.light {
     color: var(--foreground);
     font-family: "Sora", ui-sans-serif, system-ui, sans-serif;
     scroll-behavior: smooth;
+    max-width: 100%;
+    overflow-x: clip;
   }
 
   body {
     background-color: var(--background);
     color: var(--foreground);
     min-height: 100vh;
-    overflow-x: hidden;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip;
   }
 }
 

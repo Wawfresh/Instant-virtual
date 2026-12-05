@@ -9,7 +9,7 @@ import { prepareReceiptScreenshot } from "../utils/imageOptimizer";
 import type { AllowedImageMimeType } from "../types/analysis";
 
 export function PaymentPage() {
-  const { user, token, siteData, refreshMe, notify } = useApp();
+  const { user, token, siteData, refreshMe, refreshSiteData, notify } = useApp();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
@@ -25,6 +25,10 @@ export function PaymentPage() {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
+    void refreshSiteData();
+  }, [refreshSiteData]);
+
+  useEffect(() => {
     if (!user) {
       navigate("/auth?mode=login", { replace: true });
     }
@@ -33,28 +37,48 @@ export function PaymentPage() {
   if (!user) return null;
 
   const isGhana = country === "GH";
+  const ghanaManual = siteData.ghanaManual ?? {
+    network: "MTN" as const,
+    ctaLabel: "Pay via Mobile Money (Ghana)",
+    accountName: "Instant Virtuals Hub",
+    accountNumber: "024 000 0000",
+    instructions:
+      "Send the exact GH₵ amount to the MoMo number above and submit your sender name and screenshot.",
+  };
+  const nigeriaManual = siteData.nigeriaManual ?? {
+    ctaLabel: "Pay via Bank Transfer (Nigeria)",
+    bankName: "OPay / Access Bank",
+    accountName: "Instant Virtuals Hub",
+    accountNumber: "0123456789",
+    fallbackRate: 105,
+    instructions:
+      "Transfer the exact NGN equivalent and submit your sender name for quick admin confirmation.",
+  };
+  const ngRate = nigeriaManual.fallbackRate > 0 ? nigeriaManual.fallbackRate : 105;
+
   const amountDisplay = plan
     ? isGhana
       ? `GH₵${plan.price.toLocaleString()}`
-      : `₦${Math.round(plan.price * 105).toLocaleString()}`
+      : `₦${Math.round(plan.price * ngRate).toLocaleString()}`
     : "GH₵0";
 
-  // Clearly labeled sandbox/demo payment details — no real third-party personal credentials
-  const demoAccount = isGhana
+  const paymentAccount = isGhana
     ? {
-        provider: "Mobile Money (Demo Sandbox)",
-        number: "0000000000",
-        accountName: "INSTANT VIRTUALS DEMO",
+        provider: `${ghanaManual.network} Mobile Money`,
+        number: ghanaManual.accountNumber,
+        accountName: ghanaManual.accountName,
+        instructions: ghanaManual.instructions,
       }
     : {
-        provider: "Bank Transfer (Demo Sandbox)",
-        number: "0000000000",
-        accountName: "INSTANT VIRTUALS DEMO",
+        provider: nigeriaManual.bankName,
+        number: nigeriaManual.accountNumber,
+        accountName: nigeriaManual.accountName,
+        instructions: nigeriaManual.instructions,
       };
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(demoAccount.number);
+      await navigator.clipboard.writeText(paymentAccount.number);
       setCopied(true);
       notify("success", "Copied");
       window.setTimeout(() => setCopied(false), 2000);
@@ -131,7 +155,7 @@ export function PaymentPage() {
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col">
+    <div className="relative flex min-h-screen flex-col overflow-x-clip">
       <Navbar />
 
       <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-10 vault-bg">
@@ -215,22 +239,22 @@ export function PaymentPage() {
           </div>
 
           <div className="mt-6 rounded-2xl border border-gold/40 bg-gold/5 p-5">
-            <div className="flex items-center justify-between gap-2">
-              <div>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
                 <p className="text-[10px] font-bold uppercase tracking-widest text-gold">
-                  {demoAccount.provider}
+                  {paymentAccount.provider}
                 </p>
-                <p className="display mt-1 text-3xl tracking-wider text-foreground">
-                  {demoAccount.number}
+                <p className="display mt-1 break-all text-3xl tracking-wider text-foreground">
+                  {paymentAccount.number}
                 </p>
-                <p className="text-xs text-muted-foreground">
-                  Account Name: {demoAccount.accountName}
+                <p className="break-words text-xs text-muted-foreground">
+                  Account Name: {paymentAccount.accountName}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => void handleCopy()}
-                className="glass inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-lux smooth hover:border-lux/60 cursor-pointer"
+                className="glass inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-lux smooth hover:border-lux/60 cursor-pointer"
               >
                 {copied ? (
                   <Check className="h-3.5 w-3.5" />
@@ -240,9 +264,9 @@ export function PaymentPage() {
                 <span>{copied ? "Copied" : "Copy"}</span>
               </button>
             </div>
-            <p className="mt-3 text-[11px] text-muted-foreground">
-              Submit your payment details below. Your Diamonds will be credited
-              once an admin reviews and approves your payment.
+            <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
+              {paymentAccount.instructions ||
+                "Submit your payment details below. Your Diamonds will be credited once an admin reviews and approves your payment."}
             </p>
           </div>
 
@@ -282,7 +306,7 @@ export function PaymentPage() {
 
             <div className="space-y-1.5">
               <span className="text-sm font-medium">
-                Payment receipt screenshot (optional in demo)
+                Payment receipt screenshot
               </span>
               <label
                 htmlFor="payment-proof"

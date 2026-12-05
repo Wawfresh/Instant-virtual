@@ -43,7 +43,10 @@ export function PricingSection({
   };
 
   return (
-    <section id="pricing" className="mx-auto w-full max-w-6xl px-4 py-16">
+    <section
+      id="pricing"
+      className="mx-auto w-full max-w-6xl overflow-x-clip px-4 py-16"
+    >
       <div className="text-center">
         <p className="text-xs uppercase tracking-[0.35em] text-gold">
           Diamond packages
@@ -80,9 +83,9 @@ export function PricingSection({
                   onFocus={() => handleHover(plan)}
                   tabIndex={0}
                   style={{ "--pkg": colorVar } as CSSProperties}
-                  className={`glass price-neon relative flex flex-col rounded-3xl p-6 smooth outline-none ${
+                  className={`glass price-neon relative flex min-w-0 flex-col rounded-3xl p-6 smooth outline-none ${
                     isHovered
-                      ? "-translate-y-2 scale-[1.03] glow-lux"
+                      ? "-translate-y-2 sm:scale-[1.03] glow-lux"
                       : "hover:-translate-y-1"
                   }`}
                 >

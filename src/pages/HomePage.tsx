@@ -56,8 +56,14 @@ export function HomePage() {
     navigate(`/payment?plan=${encodeURIComponent(plan.id)}`);
   };
 
+  const rawContactUrl = siteData.contactAdmin.url?.trim() ?? "";
+  const telegramChatUrl =
+    !rawContactUrl || rawContactUrl === "https://t.me/"
+      ? "https://t.me/stanleyvirtual"
+      : rawContactUrl;
+
   return (
-    <div className="relative min-h-screen">
+    <div className="relative min-h-screen overflow-x-clip">
       <Navbar />
 
       <main>
@@ -169,15 +175,17 @@ export function HomePage() {
         />
       </main>
 
-      {/* Floating Bottom-Right Chat / Quick CTA Button */}
-      <Link
-        to={user ? "/analysis" : "/auth?mode=signup"}
-        aria-label="Start an AI analysis"
-        title="Start an AI analysis"
+      {/* Floating Bottom-Right Telegram Chatbox */}
+      <a
+        href={telegramChatUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="Chat with @stanleyvirtual on Telegram"
+        title="Chat @stanleyvirtual on Telegram"
         className="fixed bottom-6 right-5 z-40 flex h-14 w-14 items-center justify-center rounded-full border border-gold/40 bg-gold text-gold-foreground shadow-[0_8px_28px_-4px_color-mix(in_oklab,var(--gold)_85%,transparent)] transition-all duration-300 hover:scale-105 hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold focus-visible:ring-offset-2 focus-visible:ring-offset-background active:scale-95 sm:bottom-7 sm:right-7"
       >
         <MessageCircle className="h-6 w-6" aria-hidden="true" />
-      </Link>
+      </a>
 
       <Footer />
     </div>

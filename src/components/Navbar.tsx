@@ -13,17 +13,25 @@ export function ContactAdminButton({
   const { siteData } = useApp();
   if (!siteData.contactAdmin.enabled) return null;
 
+  const rawUrl = siteData.contactAdmin.url?.trim() ?? "";
+  const href =
+    !rawUrl || rawUrl === "https://t.me/"
+      ? "https://t.me/stanleyvirtual"
+      : rawUrl;
+
   return (
     <a
-      href={siteData.contactAdmin.url || "https://t.me/"}
+      href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className={`inline-flex items-center gap-2 rounded-full border border-destructive/60 bg-destructive px-4 font-extrabold uppercase tracking-widest text-destructive-foreground smooth hover:brightness-110 [box-shadow:0_0_14px_-2px_color-mix(in_oklab,var(--destructive)_75%,transparent)] whitespace-nowrap shrink-0 ${
+      className={`inline-flex max-w-full items-center justify-center gap-2 rounded-full border border-destructive/60 bg-destructive px-4 font-extrabold uppercase tracking-wider text-destructive-foreground smooth hover:brightness-110 [box-shadow:0_0_14px_-2px_color-mix(in_oklab,var(--destructive)_75%,transparent)] text-center sm:whitespace-nowrap shrink-0 ${
         size === "sm" ? "py-1.5 text-[10px]" : "py-2 text-xs"
       } ${className}`}
     >
       <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
-      <span>{siteData.contactAdmin.label || "Contact Admin on Telegram"}</span>
+      <span className="truncate sm:overflow-visible">
+        {siteData.contactAdmin.label || "Contact Admin on Telegram"}
+      </span>
     </a>
   );
 }
@@ -69,7 +77,7 @@ export function Navbar() {
             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[image:var(--gradient-gold)] text-gold-foreground glow-gold smooth group-hover:scale-105">
               <Zap className="h-5 w-5" aria-hidden="true" />
             </span>
-            <span className="display text-xl tracking-widest whitespace-nowrap">
+            <span className="display truncate text-lg tracking-widest sm:text-xl">
               INSTANT <span className="text-gradient-gold">VIRTUALS</span>
             </span>
           </Link>

@@ -39,6 +39,7 @@ export function DashboardPage() {
     notifications,
     signOut,
     refreshMe,
+    refreshSiteData,
     markAllNotificationsRead,
     updateCreditsLocally,
     notify,
@@ -63,16 +64,18 @@ export function DashboardPage() {
   }, [user, navigate]);
 
   useEffect(() => {
+    void refreshSiteData();
     if (!token) return;
     void refreshMe();
     const onFocus = () => {
+      void refreshSiteData();
       void refreshMe();
     };
     window.addEventListener("focus", onFocus);
     return () => {
       window.removeEventListener("focus", onFocus);
     };
-  }, [token, refreshMe]);
+  }, [token, refreshMe, refreshSiteData]);
 
   if (!user) return null;
 
@@ -189,10 +192,10 @@ export function DashboardPage() {
   };
 
   return (
-    <div className="relative min-h-screen">
+    <div className="relative min-h-screen overflow-x-clip">
       <Navbar />
 
-      <main className="vault-bg">
+      <main className="vault-bg overflow-x-clip">
         <div className="mx-auto max-w-6xl px-4 py-8">
           {/* Header Row */}
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -223,7 +226,7 @@ export function DashboardPage() {
                 </button>
 
                 {notifOpen && (
-                  <div className="glass absolute right-0 top-11 z-40 w-80 overflow-hidden rounded-2xl border border-border/80 shadow-2xl">
+                  <div className="glass absolute right-0 top-11 z-40 w-[min(20rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-border/80 shadow-2xl">
                     <div className="flex items-center justify-between border-b border-border/60 px-4 py-3">
                       <p className="text-sm font-semibold uppercase tracking-widest">
                         Notifications
@@ -280,7 +283,7 @@ export function DashboardPage() {
 
           {/* 3 KPI Stat Cards */}
           <div className="mt-6 grid gap-4 sm:grid-cols-3">
-            <div className="glass rounded-3xl p-5 smooth hover:-translate-y-1 hover:border-neon/60">
+            <div className="glass min-w-0 rounded-3xl p-5 smooth hover:-translate-y-1 hover:border-neon/60">
               <Gem className="h-6 w-6 text-neon" aria-hidden="true" />
               <p className="mt-2 text-xs uppercase tracking-widest text-muted-foreground">
                 Diamond balance
@@ -293,7 +296,7 @@ export function DashboardPage() {
               </p>
             </div>
 
-            <div className="glass rounded-3xl p-5 smooth hover:-translate-y-1 hover:border-neon/60">
+            <div className="glass min-w-0 rounded-3xl p-5 smooth hover:-translate-y-1 hover:border-neon/60">
               <ShieldCheck className="h-6 w-6 text-neon" aria-hidden="true" />
               <p className="mt-2 text-xs uppercase tracking-widest text-muted-foreground">
                 Account status
@@ -306,7 +309,7 @@ export function DashboardPage() {
               </p>
             </div>
 
-            <div className="glass rounded-3xl p-5 smooth hover:-translate-y-1 hover:border-gold/60">
+            <div className="glass min-w-0 rounded-3xl p-5 smooth hover:-translate-y-1 hover:border-gold/60">
               <Sparkles className="h-6 w-6 text-gold" aria-hidden="true" />
               <p className="mt-2 text-xs uppercase tracking-widest text-muted-foreground">
                 Analyses run
@@ -405,7 +408,7 @@ export function DashboardPage() {
               </div>
 
               {!hasCredits && (
-                <p className="mt-2 text-center text-sm font-extrabold text-neon">
+                <p className="mt-2 text-center text-sm font-extrabold text-red-500">
                   You need diamonds to get a prediction.
                 </p>
               )}
@@ -569,7 +572,7 @@ export function DashboardPage() {
 
           {/* Recent Payments & Recent Analyses */}
           <section className="mt-10 grid gap-6 lg:grid-cols-2">
-            <div className="glass rounded-3xl p-5">
+            <div className="glass min-w-0 rounded-3xl p-5">
               <h2 className="display text-2xl">RECENT PAYMENTS</h2>
               <div className="mt-4 space-y-3">
                 {payments.length === 0 ? (
@@ -580,10 +583,10 @@ export function DashboardPage() {
                   payments.map((pay) => (
                     <div
                       key={pay.id}
-                      className="flex items-center justify-between rounded-2xl border border-border/60 p-3"
+                      className="flex items-center justify-between gap-2 rounded-2xl border border-border/60 p-3"
                     >
-                      <div>
-                        <p className="text-sm font-semibold capitalize">
+                      <div className="min-w-0">
+                        <p className="break-words text-sm font-semibold capitalize">
                           {pay.kind} · {pay.currency === "NGN" ? "₦" : "GH₵"}
                           {pay.amount.toLocaleString()}
                         </p>
@@ -592,7 +595,7 @@ export function DashboardPage() {
                         </p>
                       </div>
                       <span
-                        className={`rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-widest ${
+                        className={`shrink-0 rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-widest ${
                           pay.status === "approved"
                             ? "bg-neon/15 text-neon"
                             : pay.status === "rejected"
@@ -608,7 +611,7 @@ export function DashboardPage() {
               </div>
             </div>
 
-            <div className="glass rounded-3xl p-5">
+            <div className="glass min-w-0 rounded-3xl p-5">
               <h2 className="display text-2xl">RECENT ANALYSES</h2>
               <div className="mt-4 space-y-3">
                 {analyses.length === 0 ? (

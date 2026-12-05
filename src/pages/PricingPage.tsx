@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useApp } from "../context/AppContext";
 import { Navbar } from "../components/Navbar";
@@ -6,8 +7,12 @@ import { PricingSection } from "../components/PricingSection";
 import type { PlanPackage } from "../types/site";
 
 export function PricingPage() {
-  const { siteData, siteLoading, user } = useApp();
+  const { siteData, siteLoading, user, refreshSiteData } = useApp();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    void refreshSiteData();
+  }, [refreshSiteData]);
 
   const handleSelect = (plan: PlanPackage) => {
     if (!user) {
@@ -18,7 +23,7 @@ export function PricingPage() {
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col">
+    <div className="relative flex min-h-screen flex-col overflow-x-clip">
       <Navbar />
       <main className="flex-1 vault-bg">
         <PricingSection

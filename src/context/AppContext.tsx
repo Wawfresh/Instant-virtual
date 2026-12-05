@@ -89,8 +89,25 @@ const DEFAULT_SITE_DATA: PublicSiteData = {
   },
   contactAdmin: {
     label: "Contact Admin on Telegram",
-    url: "https://t.me/",
+    url: "https://t.me/stanleyvirtual",
     enabled: true,
+  },
+  ghanaManual: {
+    network: "MTN",
+    ctaLabel: "Pay via Mobile Money (Ghana)",
+    accountName: "Instant Virtuals Hub",
+    accountNumber: "024 000 0000",
+    instructions:
+      "Send the exact GH₵ amount to the MoMo number above and submit your sender name and screenshot.",
+  },
+  nigeriaManual: {
+    ctaLabel: "Pay via Bank Transfer (Nigeria)",
+    bankName: "OPay / Access Bank",
+    accountName: "Instant Virtuals Hub",
+    accountNumber: "0123456789",
+    fallbackRate: 105,
+    instructions:
+      "Transfer the exact NGN equivalent and submit your sender name for quick admin confirmation.",
   },
   images: {
     emblem: "/assets/instant-football-emblem.png",
@@ -188,7 +205,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const refreshSiteData = useCallback(async () => {
     try {
-      const res = await fetch("/api/public/site");
+      const res = await fetch("/api/public/site", { cache: "no-store" });
       if (!res.ok) return;
       const data = (await res.json()) as PublicSiteData;
       setSiteData(data);
@@ -200,7 +217,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Fetch public catalog from server
   useEffect(() => {
     let active = true;
-    fetch("/api/public/site")
+    fetch("/api/public/site", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Failed"))))
       .then((data: PublicSiteData) => {
         if (!active) return;

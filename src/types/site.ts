@@ -41,6 +41,8 @@ export interface PublicSiteData {
     url: string;
     enabled: boolean;
   };
+  ghanaManual?: GhanaManualSettings;
+  nigeriaManual?: NigeriaManualSettings;
   images: {
     emblem: string;
     heroPreview: string;
