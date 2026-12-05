@@ -6,6 +6,8 @@ import type { NextFunction, Request, Response } from "express";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import mysql from "mysql2/promise";
+import type { Pool, RowDataPacket } from "mysql2/promise";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 
 dotenv.config({ path: ".env.local" });
@@ -202,6 +204,9 @@ const DATA_DIR = process.env.DATA_DIR?.trim()
 const DB_FILE = path.join(DATA_DIR, "database.json");
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 let lastSyncedMtimeMs = 0;
+let mysqlPool: Pool | null = null;
+let lastSyncedMysqlRev = -1;
+let persistQueue: Promise<void> = Promise.resolve();
 
 interface PersistedDatabase {
   version: 1;
@@ -223,6 +228,24 @@ interface PersistedDatabase {
 
 function hashSessionToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+function getMysqlConfig():
+  | { uri: string }
+  | { host: string; port: number; user: string; password: string; database: string }
+  | null {
+  const uri = process.env.MYSQL_URL?.trim();
+  if (uri) return { uri };
+  const user = process.env.MYSQL_USER?.trim() ?? "";
+  const database = process.env.MYSQL_DATABASE?.trim() ?? "";
+  if (!user || !database) return null;
+  return {
+    host: process.env.MYSQL_HOST?.trim() || "127.0.0.1",
+    port: Number(process.env.MYSQL_PORT) || 3306,
+    user,
+    password: process.env.MYSQL_PASSWORD ?? "",
+    database,
+  };
 }
 
 function applyLoadedDatabase(parsed: Partial<PersistedDatabase>) {
@@ -313,7 +336,7 @@ function applyLoadedDatabase(parsed: Partial<PersistedDatabase>) {
   }
 }
 
-function loadDatabase(): void {
+function loadFileDatabase(): void {
   if (!fs.existsSync(DB_FILE)) return;
   try {
     const stat = fs.statSync(DB_FILE);
@@ -326,53 +349,44 @@ function loadDatabase(): void {
   }
 }
 
-function syncDatabaseIfChanged(): void {
-  try {
-    if (!fs.existsSync(DB_FILE)) return;
-    const stat = fs.statSync(DB_FILE);
-    if (stat.mtimeMs !== lastSyncedMtimeMs) {
-      loadDatabase();
+function buildPersistedPayload(): PersistedDatabase {
+  const now = Date.now();
+  const sessions: PersistedDatabase["sessions"] = [];
+  for (const [tokenHash, entry] of sessionsByHash.entries()) {
+    if (entry.expiresAt > now) {
+      sessions.push({
+        tokenHash,
+        userId: entry.userId,
+        expiresAt: entry.expiresAt,
+      });
+    } else {
+      sessionsByHash.delete(tokenHash);
     }
-  } catch (err) {
-    console.error("[db] Failed to check database.json mtime:", err);
   }
+
+  return {
+    version: 1,
+    users: Array.from(usersById.values()),
+    sessions,
+    analyses: Object.fromEntries(analysesByUser.entries()),
+    payments: Object.fromEntries(paymentsByUser.entries()),
+    notifications: Object.fromEntries(notificationsByUser.entries()),
+    settings: {
+      plans: PLANS,
+      winTicker: WIN_TICKER,
+      contactAdmin: CONTACT_ADMIN,
+      ghanaManual: GHANA_MANUAL,
+      nigeriaManual: NIGERIA_MANUAL,
+      shinobiPay: SHINOBI_PAY_STATE,
+      registrationFee: REGISTRATION_FEE_STATE,
+    },
+  };
 }
 
-function persistDatabase(): void {
+function persistFileDatabase(): void {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-    const now = Date.now();
-    const sessions: PersistedDatabase["sessions"] = [];
-    for (const [tokenHash, entry] of sessionsByHash.entries()) {
-      if (entry.expiresAt > now) {
-        sessions.push({
-          tokenHash,
-          userId: entry.userId,
-          expiresAt: entry.expiresAt,
-        });
-      } else {
-        sessionsByHash.delete(tokenHash);
-      }
-    }
-
-    const payload: PersistedDatabase = {
-      version: 1,
-      users: Array.from(usersById.values()),
-      sessions,
-      analyses: Object.fromEntries(analysesByUser.entries()),
-      payments: Object.fromEntries(paymentsByUser.entries()),
-      notifications: Object.fromEntries(notificationsByUser.entries()),
-      settings: {
-        plans: PLANS,
-        winTicker: WIN_TICKER,
-        contactAdmin: CONTACT_ADMIN,
-        ghanaManual: GHANA_MANUAL,
-        nigeriaManual: NIGERIA_MANUAL,
-        shinobiPay: SHINOBI_PAY_STATE,
-        registrationFee: REGISTRATION_FEE_STATE,
-      },
-    };
-
+    const payload = buildPersistedPayload();
     const tmpFile = path.join(
       DATA_DIR,
       `database.${process.pid}.${Date.now()}.tmp`
@@ -387,23 +401,445 @@ function persistDatabase(): void {
   }
 }
 
-function initDatabase(): void {
-  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-  if (fs.existsSync(DB_FILE)) {
-    loadDatabase();
-  } else {
-    persistDatabase();
+async function initMysqlSchema(pool: Pool): Promise<void> {
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS iv_meta (
+      meta_key VARCHAR(64) PRIMARY KEY,
+      meta_val BIGINT NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS iv_users (
+      id VARCHAR(64) PRIMARY KEY,
+      email VARCHAR(255) NOT NULL UNIQUE,
+      full_name VARCHAR(128) NOT NULL,
+      role VARCHAR(16) NOT NULL,
+      password_salt VARCHAR(64) NOT NULL,
+      password_hash VARCHAR(255) NOT NULL,
+      credits INT NOT NULL DEFAULT 0,
+      is_verified TINYINT(1) NOT NULL DEFAULT 1,
+      is_active TINYINT(1) NOT NULL DEFAULT 1,
+      is_suspended TINYINT(1) NOT NULL DEFAULT 0,
+      created_at VARCHAR(64) NOT NULL,
+      last_active_at VARCHAR(64) NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS iv_sessions (
+      token_hash VARCHAR(64) PRIMARY KEY,
+      user_id VARCHAR(64) NOT NULL,
+      expires_at BIGINT NOT NULL,
+      INDEX idx_iv_sessions_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS iv_analyses (
+      id VARCHAR(64) PRIMARY KEY,
+      user_id VARCHAR(64) NOT NULL,
+      created_at VARCHAR(64) NOT NULL,
+      confidence INT NOT NULL,
+      result_json LONGTEXT NOT NULL,
+      INDEX idx_iv_analyses_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS iv_payments (
+      id VARCHAR(64) PRIMARY KEY,
+      user_id VARCHAR(64) NOT NULL,
+      tx_ref VARCHAR(64) NOT NULL,
+      kind VARCHAR(128) NOT NULL,
+      amount INT NOT NULL,
+      currency VARCHAR(16) NOT NULL,
+      status VARCHAR(32) NOT NULL,
+      created_at VARCHAR(64) NOT NULL,
+      sender_name VARCHAR(128),
+      credits_requested INT NOT NULL,
+      provider VARCHAR(64) NOT NULL,
+      admin_note VARCHAR(255),
+      screenshot_url LONGTEXT,
+      credited TINYINT(1) NOT NULL DEFAULT 0,
+      INDEX idx_iv_payments_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS iv_notifications (
+      id VARCHAR(64) PRIMARY KEY,
+      user_id VARCHAR(64) NOT NULL,
+      title VARCHAR(255) NOT NULL,
+      body TEXT NOT NULL,
+      is_read TINYINT(1) NOT NULL DEFAULT 0,
+      created_at VARCHAR(64) NOT NULL,
+      INDEX idx_iv_notifications_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS iv_settings (
+      setting_key VARCHAR(64) PRIMARY KEY,
+      value_json LONGTEXT NOT NULL,
+      updated_at VARCHAR(64) NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+}
+
+async function loadFromMysql(pool: Pool): Promise<void> {
+  const [userRows] = await pool.query<RowDataPacket[]>(
+    "SELECT id, email, full_name, role, password_salt, password_hash, credits, is_verified, is_active, is_suspended, created_at, last_active_at FROM iv_users"
+  );
+  const [sessionRows] = await pool.query<RowDataPacket[]>(
+    "SELECT token_hash, user_id, expires_at FROM iv_sessions WHERE expires_at > ?",
+    [Date.now()]
+  );
+  const [analysisRows] = await pool.query<RowDataPacket[]>(
+    "SELECT id, user_id, created_at, confidence, result_json FROM iv_analyses ORDER BY created_at DESC"
+  );
+  const [paymentRows] = await pool.query<RowDataPacket[]>(
+    "SELECT id, user_id, tx_ref, kind, amount, currency, status, created_at, sender_name, credits_requested, provider, admin_note, screenshot_url, credited FROM iv_payments ORDER BY created_at DESC"
+  );
+  const [notifRows] = await pool.query<RowDataPacket[]>(
+    "SELECT id, user_id, title, body, is_read, created_at FROM iv_notifications ORDER BY created_at DESC"
+  );
+  const [settingRows] = await pool.query<RowDataPacket[]>(
+    "SELECT setting_key, value_json FROM iv_settings"
+  );
+  const [metaRows] = await pool.query<RowDataPacket[]>(
+    "SELECT meta_val FROM iv_meta WHERE meta_key = 'revision'"
+  );
+
+  const users: StoredUser[] = userRows.map((r) => ({
+    id: String(r.id),
+    email: String(r.email).trim().toLowerCase(),
+    full_name: String(r.full_name),
+    role: (r.role === "owner" || r.role === "admin" ? r.role : "member") as UserRole,
+    passwordSalt: String(r.password_salt),
+    passwordHash: String(r.password_hash),
+    credits: Number(r.credits) || 0,
+    is_verified: Boolean(r.is_verified),
+    is_active: Boolean(r.is_active),
+    is_suspended: Boolean(r.is_suspended),
+    created_at: String(r.created_at),
+    last_active_at: String(r.last_active_at),
+  }));
+
+  const sessions = sessionRows.map((r) => ({
+    tokenHash: String(r.token_hash),
+    userId: String(r.user_id),
+    expiresAt: Number(r.expires_at),
+  }));
+
+  const analyses: Record<string, StoredAnalysis[]> = {};
+  for (const r of analysisRows) {
+    const uid = String(r.user_id);
+    if (!analyses[uid]) analyses[uid] = [];
+    try {
+      analyses[uid].push({
+        id: String(r.id),
+        userId: uid,
+        created_at: String(r.created_at),
+        confidence: Number(r.confidence) || 0,
+        result: JSON.parse(String(r.result_json)) as StoredAnalysis["result"],
+      });
+    } catch {
+      // Skip malformed row
+    }
+  }
+
+  const payments: Record<string, StoredPayment[]> = {};
+  for (const r of paymentRows) {
+    const uid = String(r.user_id);
+    if (!payments[uid]) payments[uid] = [];
+    payments[uid].push({
+      id: String(r.id),
+      userId: uid,
+      tx_ref: String(r.tx_ref),
+      kind: String(r.kind),
+      amount: Number(r.amount) || 0,
+      currency: String(r.currency),
+      status: (r.status === "approved" || r.status === "rejected"
+        ? r.status
+        : "pending") as StoredPayment["status"],
+      created_at: String(r.created_at),
+      sender_name: r.sender_name ? String(r.sender_name) : null,
+      credits_requested: Number(r.credits_requested) || 0,
+      provider: String(r.provider),
+      admin_note: r.admin_note ? String(r.admin_note) : null,
+      screenshot_url: r.screenshot_url ? String(r.screenshot_url) : null,
+      credited: Boolean(r.credited),
+    });
+  }
+
+  const notifications: Record<string, StoredNotification[]> = {};
+  for (const r of notifRows) {
+    const uid = String(r.user_id);
+    if (!notifications[uid]) notifications[uid] = [];
+    notifications[uid].push({
+      id: String(r.id),
+      userId: uid,
+      title: String(r.title),
+      body: String(r.body),
+      read: Boolean(r.is_read),
+      created_at: String(r.created_at),
+    });
+  }
+
+  const settings: Record<string, unknown> = {};
+  for (const r of settingRows) {
+    try {
+      settings[String(r.setting_key)] = JSON.parse(String(r.value_json));
+    } catch {
+      // Skip malformed setting
+    }
+  }
+
+  applyLoadedDatabase({
+    users,
+    sessions,
+    analyses,
+    payments,
+    notifications,
+    settings: settings as PersistedDatabase["settings"],
+  });
+
+  lastSyncedMysqlRev = metaRows[0] ? Number(metaRows[0].meta_val) || 0 : 0;
+}
+
+async function persistMysql(pool: Pool): Promise<void> {
+  const payload = buildPersistedPayload();
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    for (const u of payload.users) {
+      await conn.execute(
+        `INSERT INTO iv_users
+          (id, email, full_name, role, password_salt, password_hash, credits, is_verified, is_active, is_suspended, created_at, last_active_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+          email = VALUES(email),
+          full_name = VALUES(full_name),
+          role = VALUES(role),
+          password_salt = VALUES(password_salt),
+          password_hash = VALUES(password_hash),
+          credits = VALUES(credits),
+          is_verified = VALUES(is_verified),
+          is_active = VALUES(is_active),
+          is_suspended = VALUES(is_suspended),
+          last_active_at = VALUES(last_active_at)`,
+        [
+          u.id,
+          u.email,
+          u.full_name,
+          u.role,
+          u.passwordSalt,
+          u.passwordHash,
+          u.credits,
+          u.is_verified ? 1 : 0,
+          u.is_active ? 1 : 0,
+          u.is_suspended ? 1 : 0,
+          u.created_at,
+          u.last_active_at,
+        ]
+      );
+    }
+
+    await conn.execute("DELETE FROM iv_sessions");
+    for (const s of payload.sessions) {
+      await conn.execute(
+        "INSERT INTO iv_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+        [s.tokenHash, s.userId, s.expiresAt]
+      );
+    }
+
+    for (const list of Object.values(payload.analyses)) {
+      for (const a of list) {
+        await conn.execute(
+          `INSERT IGNORE INTO iv_analyses
+            (id, user_id, created_at, confidence, result_json)
+           VALUES (?, ?, ?, ?, ?)`,
+          [a.id, a.userId, a.created_at, a.confidence, JSON.stringify(a.result)]
+        );
+      }
+    }
+
+    for (const list of Object.values(payload.payments)) {
+      for (const p of list) {
+        await conn.execute(
+          `INSERT INTO iv_payments
+            (id, user_id, tx_ref, kind, amount, currency, status, created_at, sender_name, credits_requested, provider, admin_note, screenshot_url, credited)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+            status = VALUES(status),
+            admin_note = VALUES(admin_note),
+            credited = VALUES(credited)`,
+          [
+            p.id,
+            p.userId,
+            p.tx_ref,
+            p.kind,
+            p.amount,
+            p.currency,
+            p.status,
+            p.created_at,
+            p.sender_name,
+            p.credits_requested,
+            p.provider,
+            p.admin_note,
+            p.screenshot_url,
+            p.credited ? 1 : 0,
+          ]
+        );
+      }
+    }
+
+    for (const list of Object.values(payload.notifications)) {
+      for (const n of list) {
+        await conn.execute(
+          `INSERT INTO iv_notifications
+            (id, user_id, title, body, is_read, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+            is_read = VALUES(is_read)`,
+          [n.id, n.userId, n.title, n.body, n.read ? 1 : 0, n.created_at]
+        );
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const settingEntries: Array<[string, unknown]> = [
+      ["plans", payload.settings.plans],
+      ["winTicker", payload.settings.winTicker],
+      ["contactAdmin", payload.settings.contactAdmin],
+      ["ghanaManual", payload.settings.ghanaManual],
+      ["nigeriaManual", payload.settings.nigeriaManual],
+      ["shinobiPay", payload.settings.shinobiPay],
+      ["registrationFee", payload.settings.registrationFee],
+    ];
+    for (const [key, val] of settingEntries) {
+      await conn.execute(
+        `INSERT INTO iv_settings (setting_key, value_json, updated_at)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+          value_json = VALUES(value_json),
+          updated_at = VALUES(updated_at)`,
+        [key, JSON.stringify(val), nowIso]
+      );
+    }
+
+    await conn.execute(
+      `INSERT INTO iv_meta (meta_key, meta_val) VALUES ('revision', 1)
+       ON DUPLICATE KEY UPDATE meta_val = meta_val + 1`
+    );
+    const [revRows] = await conn.query<RowDataPacket[]>(
+      "SELECT meta_val FROM iv_meta WHERE meta_key = 'revision'"
+    );
+    lastSyncedMysqlRev = revRows[0] ? Number(revRows[0].meta_val) || 1 : 1;
+
+    await conn.commit();
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
   }
 }
 
-function createSession(userId: string): string {
+async function syncDatabaseIfChanged(): Promise<void> {
+  if (mysqlPool) {
+    try {
+      const [rows] = await mysqlPool.query<RowDataPacket[]>(
+        "SELECT meta_val FROM iv_meta WHERE meta_key = 'revision'"
+      );
+      const rev = rows[0] ? Number(rows[0].meta_val) || 0 : 0;
+      if (rev !== lastSyncedMysqlRev) {
+        await loadFromMysql(mysqlPool);
+      }
+    } catch (err) {
+      console.error("[db] Failed to sync from MySQL:", err);
+    }
+    return;
+  }
+
+  try {
+    if (!fs.existsSync(DB_FILE)) return;
+    const stat = fs.statSync(DB_FILE);
+    if (stat.mtimeMs !== lastSyncedMtimeMs) {
+      loadFileDatabase();
+    }
+  } catch (err) {
+    console.error("[db] Failed to check database.json mtime:", err);
+  }
+}
+
+function persistDatabase(): Promise<void> {
+  persistQueue = persistQueue
+    .then(async () => {
+      if (mysqlPool) {
+        await persistMysql(mysqlPool);
+      } else {
+        persistFileDatabase();
+      }
+    })
+    .catch((err) => {
+      console.error("[db] Failed to persist database:", err);
+    });
+  return persistQueue;
+}
+
+async function initDatabase(): Promise<void> {
+  const mysqlConfig = getMysqlConfig();
+  if (mysqlConfig) {
+    mysqlPool =
+      "uri" in mysqlConfig
+        ? mysql.createPool(mysqlConfig.uri)
+        : mysql.createPool({
+            host: mysqlConfig.host,
+            port: mysqlConfig.port,
+            user: mysqlConfig.user,
+            password: mysqlConfig.password,
+            database: mysqlConfig.database,
+            waitForConnections: true,
+            connectionLimit: 10,
+            queueLimit: 0,
+          });
+
+    await initMysqlSchema(mysqlPool);
+
+    const [uRows] = await mysqlPool.query<RowDataPacket[]>(
+      "SELECT COUNT(*) AS cnt FROM iv_users"
+    );
+    const [sRows] = await mysqlPool.query<RowDataPacket[]>(
+      "SELECT COUNT(*) AS cnt FROM iv_settings"
+    );
+    const hasMysqlData =
+      Number(uRows[0]?.cnt ?? 0) > 0 || Number(sRows[0]?.cnt ?? 0) > 0;
+
+    if (!hasMysqlData) {
+      if (fs.existsSync(DB_FILE)) {
+        loadFileDatabase();
+      }
+      await persistMysql(mysqlPool);
+    } else {
+      await loadFromMysql(mysqlPool);
+    }
+    console.log("[db] Connected to MySQL database.");
+    return;
+  }
+
+  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  if (fs.existsSync(DB_FILE)) {
+    loadFileDatabase();
+  } else {
+    persistFileDatabase();
+  }
+}
+
+async function createSession(userId: string): Promise<string> {
   const token = crypto.randomBytes(32).toString("hex");
   const tokenHash = hashSessionToken(token);
   sessionsByHash.set(tokenHash, {
     userId,
     expiresAt: Date.now() + SESSION_TTL_MS,
   });
-  persistDatabase();
+  await persistDatabase();
   return token;
 }
 
@@ -440,7 +876,7 @@ function hasClaimedOwner(): boolean {
   return false;
 }
 
-function ensureEnvOwnerUser(email: string, password: string): StoredUser {
+async function ensureEnvOwnerUser(email: string, password: string): Promise<StoredUser> {
   const existing = usersByEmail.get(email);
   if (existing) {
     existing.role = "owner";
@@ -448,7 +884,7 @@ function ensureEnvOwnerUser(email: string, password: string): StoredUser {
     existing.is_active = true;
     existing.is_suspended = false;
     existing.last_active_at = new Date().toISOString();
-    persistDatabase();
+    await persistDatabase();
     return existing;
   }
   const { salt, hash } = hashPassword(password);
@@ -471,7 +907,7 @@ function ensureEnvOwnerUser(email: string, password: string): StoredUser {
   usersById.set(owner.id, owner);
   analysesByUser.set(owner.id, []);
   paymentsByUser.set(owner.id, []);
-  persistDatabase();
+  await persistDatabase();
   return owner;
 }
 
@@ -694,12 +1130,14 @@ function validateImagePayload(
 }
 
 async function startServer() {
-  initDatabase();
+  await initDatabase();
   const app = express();
   app.use(express.json({ limit: "25mb" }));
-  app.use("/api", (_req: Request, _res: Response, next: NextFunction) => {
-    syncDatabaseIfChanged();
-    next();
+  app.use("/api", (req: Request, _res: Response, next: NextFunction) => {
+    void req;
+    syncDatabaseIfChanged()
+      .then(() => next())
+      .catch(next);
   });
 
   // Health route
@@ -707,6 +1145,7 @@ async function startServer() {
     res.json({
       ready: Boolean(process.env.GEMINI_API_KEY?.trim()),
       model: MODEL_NAME,
+      db: mysqlPool ? "mysql" : "file",
     });
   });
 
@@ -725,7 +1164,7 @@ async function startServer() {
   });
 
   // Sign up
-  app.post("/api/auth/signup", (req: Request, res: Response) => {
+  app.post("/api/auth/signup", async (req: Request, res: Response) => {
     const body = req.body as {
       email?: unknown;
       password?: unknown;
@@ -784,7 +1223,7 @@ async function startServer() {
       "Your account is active. Buy a Diamond package to unlock live AI slip analysis."
     );
 
-    const token = createSession(id);
+    const token = await createSession(id);
 
     res.status(201).json({
       token,
@@ -793,7 +1232,7 @@ async function startServer() {
   });
 
   // Login
-  app.post("/api/auth/login", (req: Request, res: Response) => {
+  app.post("/api/auth/login", async (req: Request, res: Response) => {
     const body = req.body as { email?: unknown; password?: unknown };
     const email =
       typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
@@ -806,8 +1245,8 @@ async function startServer() {
         res.status(401).json({ error: "Invalid email or password." });
         return;
       }
-      const owner = ensureEnvOwnerUser(envAdmin.email, envAdmin.password);
-      const token = createSession(owner.id);
+      const owner = await ensureEnvOwnerUser(envAdmin.email, envAdmin.password);
+      const token = await createSession(owner.id);
       res.status(200).json({
         token,
         user: toPublicUser(owner),
@@ -822,7 +1261,7 @@ async function startServer() {
     }
 
     user.last_active_at = new Date().toISOString();
-    const token = createSession(user.id);
+    const token = await createSession(user.id);
 
     res.status(200).json({
       token,
@@ -831,12 +1270,12 @@ async function startServer() {
   });
 
   // Logout
-  app.post("/api/auth/logout", (req: Request, res: Response) => {
+  app.post("/api/auth/logout", async (req: Request, res: Response) => {
     const authHeader = req.headers.authorization;
     if (authHeader?.startsWith("Bearer ")) {
       const tokenHash = hashSessionToken(authHeader.slice(7).trim());
       if (sessionsByHash.delete(tokenHash)) {
-        persistDatabase();
+        await persistDatabase();
       }
     }
     res.status(200).json({ ok: true });
@@ -859,7 +1298,7 @@ async function startServer() {
   });
 
   // Mark notifications read
-  app.post("/api/notifications/read-all", (req: Request, res: Response) => {
+  app.post("/api/notifications/read-all", async (req: Request, res: Response) => {
     const user = getAuthenticatedUser(req);
     if (!user) {
       res.status(401).json({ error: "Not authenticated." });
@@ -869,7 +1308,7 @@ async function startServer() {
     for (const item of list) {
       item.read = true;
     }
-    persistDatabase();
+    await persistDatabase();
     res.status(200).json({ ok: true });
   });
 
@@ -970,7 +1409,7 @@ async function startServer() {
         const existing = analysesByUser.get(user.id) ?? [];
         existing.unshift(record);
         analysesByUser.set(user.id, existing.slice(0, 25));
-        persistDatabase();
+        await persistDatabase();
       }
 
       res.status(200).json({
@@ -1001,7 +1440,7 @@ async function startServer() {
   });
 
   // Manual Diamond Package Deposit Submission (awaits admin approval)
-  app.post("/api/payments", (req: Request, res: Response) => {
+  app.post("/api/payments", async (req: Request, res: Response) => {
     const user = getAuthenticatedUser(req);
     if (!user) {
       res.status(401).json({ error: "Sign in first to purchase Diamonds." });
@@ -1084,7 +1523,7 @@ async function startServer() {
       "Payment Submitted",
       `${plan.credits} Diamonds from the ${plan.name} package (Ref: ${txRef}) is awaiting admin approval.`
     );
-    persistDatabase();
+    await persistDatabase();
 
     res.status(201).json({
       txRef,
@@ -1108,7 +1547,7 @@ async function startServer() {
   });
 
   // One-time first-run owner claim (locked once claimed or whenever ADMIN_PASSWORD is set)
-  app.post("/api/admin/bootstrap", (req: Request, res: Response) => {
+  app.post("/api/admin/bootstrap", async (req: Request, res: Response) => {
     const envAdmin = getEnvAdminConfig();
     if (envAdmin.configured || hasClaimedOwner()) {
       res.status(409).json({
@@ -1166,7 +1605,7 @@ async function startServer() {
     analysesByUser.set(id, []);
     paymentsByUser.set(id, []);
 
-    const token = createSession(id);
+    const token = await createSession(id);
 
     res.status(201).json({
       token,
@@ -1175,7 +1614,7 @@ async function startServer() {
   });
 
   // Dedicated Admin / Owner Login
-  app.post("/api/admin/login", (req: Request, res: Response) => {
+  app.post("/api/admin/login", async (req: Request, res: Response) => {
     const body = req.body as { email?: unknown; password?: unknown };
     const email =
       typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
@@ -1187,8 +1626,8 @@ async function startServer() {
         res.status(401).json({ error: "Invalid admin email or password." });
         return;
       }
-      const owner = ensureEnvOwnerUser(envAdmin.email, envAdmin.password);
-      const token = createSession(owner.id);
+      const owner = await ensureEnvOwnerUser(envAdmin.email, envAdmin.password);
+      const token = await createSession(owner.id);
       res.status(200).json({ token, user: toPublicUser(owner) });
       return;
     }
@@ -1204,7 +1643,7 @@ async function startServer() {
     }
 
     user.last_active_at = new Date().toISOString();
-    const token = createSession(user.id);
+    const token = await createSession(user.id);
     res.status(200).json({ token, user: toPublicUser(user) });
   });
 
@@ -1232,7 +1671,7 @@ async function startServer() {
   });
 
   // Approve or Reject a Payment
-  app.post("/api/admin/payments/:id/action", (req: Request, res: Response) => {
+  app.post("/api/admin/payments/:id/action", async (req: Request, res: Response) => {
     const admin = requireAdminUser(req, res);
     if (!admin) return;
 
@@ -1276,12 +1715,12 @@ async function startServer() {
       }
     }
 
-    persistDatabase();
+    await persistDatabase();
     res.status(200).json({ payment });
   });
 
   // Create Member (or Admin if caller is Owner)
-  app.post("/api/admin/users", (req: Request, res: Response) => {
+  app.post("/api/admin/users", async (req: Request, res: Response) => {
     const admin = requireAdminUser(req, res);
     if (!admin) return;
 
@@ -1341,13 +1780,13 @@ async function startServer() {
     usersById.set(id, created);
     analysesByUser.set(id, []);
     paymentsByUser.set(id, []);
-    persistDatabase();
+    await persistDatabase();
 
     res.status(201).json({ user: toPublicUser(created) });
   });
 
   // Update Member (verify, active, suspended, diamonds, contact info, role/password for owner)
-  app.patch("/api/admin/users/:id", (req: Request, res: Response) => {
+  app.patch("/api/admin/users/:id", async (req: Request, res: Response) => {
     const admin = requireAdminUser(req, res);
     if (!admin) return;
 
@@ -1436,12 +1875,12 @@ async function startServer() {
       target.passwordHash = hash;
     }
 
-    persistDatabase();
+    await persistDatabase();
     res.status(200).json({ user: toPublicUser(target) });
   });
 
   // Update Site & Payment Settings
-  app.put("/api/admin/settings", (req: Request, res: Response) => {
+  app.put("/api/admin/settings", async (req: Request, res: Response) => {
     const admin = requireAdminUser(req, res);
     if (!admin) return;
 
@@ -1560,7 +1999,7 @@ async function startServer() {
       }
     }
 
-    persistDatabase();
+    await persistDatabase();
     res.status(200).json({ settings: buildAdminSettingsPayload() });
   });
 
