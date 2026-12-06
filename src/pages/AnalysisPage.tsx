@@ -5,6 +5,7 @@ import { useApp } from "../context/AppContext";
 import { Navbar } from "../components/Navbar";
 import { Footer } from "../components/Footer";
 import { FixtureDisplay, splitFixtureTeams } from "../components/FixtureDisplay";
+import { NoDiamondsModal } from "../components/NoDiamondsModal";
 import { prepareScreenshotFile } from "../utils/imageOptimizer";
 import {
   resolveSupportedSlipMime,
@@ -20,6 +21,7 @@ export function AnalysisPage() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [result, setResult] = useState<SlipAnalysisResult | null>(null);
   const [pending, setPending] = useState(false);
+  const [noDiamondsOpen, setNoDiamondsOpen] = useState(false);
 
   useEffect(() => {
     if (!user) {
@@ -57,6 +59,11 @@ export function AnalysisPage() {
   };
 
   const handleRunAnalysis = async () => {
+    if (!hasCredits) {
+      setNoDiamondsOpen(true);
+      notify("error", "No Diamonds");
+      return;
+    }
     if (!file) {
       notify("error", "Select a slip image first");
       return;
@@ -64,10 +71,6 @@ export function AnalysisPage() {
     const supportedMime = resolveSupportedSlipMime(file);
     if (!supportedMime) {
       notify("error", "Upload a PNG, JPEG, or WebP image file");
-      return;
-    }
-    if (!hasCredits) {
-      notify("error", "Insufficient Diamonds");
       return;
     }
     if (!token) {
@@ -96,7 +99,11 @@ export function AnalysisPage() {
         notify("success", "Analysis complete");
       }
     } catch (err) {
-      notify("error", err instanceof Error ? err.message : "Analysis failed");
+      const msg = err instanceof Error ? err.message : "Analysis failed";
+      if (/no diamonds|insufficient diamonds/i.test(msg)) {
+        setNoDiamondsOpen(true);
+      }
+      notify("error", msg);
     } finally {
       setPending(false);
     }
@@ -167,10 +174,10 @@ export function AnalysisPage() {
 
           <button
             type="button"
-            disabled={!file || !hasCredits || pending}
+            disabled={pending || (hasCredits && !file)}
             onClick={() => void handleRunAnalysis()}
             className={`mt-5 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[image:var(--gradient-neon)] px-8 text-base font-semibold text-neon-foreground shadow smooth hover:-translate-y-0.5 hover:glow-neon disabled:pointer-events-none disabled:opacity-50 cursor-pointer ${
-              hasCredits ? "cta-pulse" : "opacity-40 grayscale cursor-not-allowed"
+              hasCredits ? "cta-pulse" : ""
             }`}
           >
             {pending ? (
@@ -265,6 +272,15 @@ export function AnalysisPage() {
           </section>
         )}
       </main>
+
+      <NoDiamondsModal
+        open={noDiamondsOpen}
+        onClose={() => setNoDiamondsOpen(false)}
+        onBuyDiamonds={() => {
+          setNoDiamondsOpen(false);
+          navigate("/pricing");
+        }}
+      />
 
       <Footer />
     </div>

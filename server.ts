@@ -1497,6 +1497,14 @@ async function startServer() {
       }
     | { ok: false; statusCode: number; error: string }
   > => {
+    if (user.credits < 1) {
+      return {
+        ok: false,
+        statusCode: 402,
+        error: "No Diamonds. Buy Diamonds to continue.",
+      };
+    }
+
     const response = await generateWithRetry(() =>
       ai.models.generateContent({
         model: MODEL_NAME,
@@ -1558,7 +1566,7 @@ async function startServer() {
         return {
           ok: false,
           statusCode: 402,
-          error: "Insufficient Diamonds. Buy Diamonds to continue.",
+          error: "No Diamonds. Buy Diamonds to continue.",
         };
       }
       user.credits = Math.max(0, user.credits - 1);
@@ -1630,7 +1638,7 @@ async function startServer() {
       }
 
       if (user.credits < 1) {
-        res.status(402).json({ error: "Insufficient Diamonds. Buy Diamonds to continue." });
+        res.status(402).json({ error: "No Diamonds. Buy Diamonds to continue." });
         return;
       }
 
@@ -1739,7 +1747,7 @@ async function startServer() {
       return;
     }
     if (user.credits < 1) {
-      res.status(402).json({ error: "Insufficient Diamonds. Buy Diamonds to continue." });
+      res.status(402).json({ error: "No Diamonds. Buy Diamonds to continue." });
       return;
     }
 

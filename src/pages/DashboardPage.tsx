@@ -18,6 +18,7 @@ import { ContactAdminButton, Navbar } from "../components/Navbar";
 import { Footer } from "../components/Footer";
 import { PricingSection } from "../components/PricingSection";
 import { FixtureDisplay, splitFixtureTeams } from "../components/FixtureDisplay";
+import { NoDiamondsModal } from "../components/NoDiamondsModal";
 import { prepareScreenshotFile } from "../utils/imageOptimizer";
 import {
   resolveSupportedSlipMime,
@@ -53,6 +54,7 @@ export function DashboardPage() {
   const [latestResult, setLatestResult] = useState<SlipAnalysisResult | null>(
     null
   );
+  const [noDiamondsOpen, setNoDiamondsOpen] = useState(false);
 
   useEffect(() => {
     if (!user) {
@@ -120,7 +122,8 @@ export function DashboardPage() {
       return;
     }
     if (!hasCredits) {
-      setUploadError("Insufficient Diamonds. Buy Diamonds to continue.");
+      setNoDiamondsOpen(true);
+      notify("error", "No Diamonds");
       return;
     }
     if (!token) {
@@ -159,6 +162,9 @@ export function DashboardPage() {
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Analysis failed";
+      if (/no diamonds|insufficient diamonds/i.test(msg)) {
+        setNoDiamondsOpen(true);
+      }
       setUploadError(msg);
       notify("error", msg);
     } finally {
@@ -169,9 +175,13 @@ export function DashboardPage() {
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragging(false);
-    if (hasCredits && !analyzing) {
-      void runSlipAnalysis(e.dataTransfer.files?.[0]);
+    if (analyzing) return;
+    if (!hasCredits) {
+      setNoDiamondsOpen(true);
+      notify("error", "No Diamonds");
+      return;
     }
+    void runSlipAnalysis(e.dataTransfer.files?.[0]);
   };
 
   return (
@@ -372,8 +382,15 @@ export function DashboardPage() {
                 />
                 <button
                   type="button"
-                  disabled={!hasCredits || analyzing}
-                  onClick={() => fileInputRef.current?.click()}
+                  disabled={analyzing}
+                  onClick={() => {
+                    if (!hasCredits) {
+                      setNoDiamondsOpen(true);
+                      notify("error", "No Diamonds");
+                      return;
+                    }
+                    fileInputRef.current?.click();
+                  }}
                   className="flex h-16 w-full items-center justify-center gap-3 rounded-2xl bg-[linear-gradient(180deg,color-mix(in_oklab,var(--gold)_92%,white),var(--gold))] text-base font-black uppercase tracking-[0.15em] text-gold-foreground shadow-[0_14px_40px_-14px_color-mix(in_oklab,var(--gold)_95%,transparent)] transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lux disabled:cursor-not-allowed disabled:opacity-40 disabled:grayscale cursor-pointer"
                 >
                   {analyzing ? (
@@ -390,11 +407,9 @@ export function DashboardPage() {
                 </button>
               </div>
 
-              {!hasCredits && (
-                <p className="mt-2 text-center text-sm font-extrabold text-red-500">
-                  You need diamonds to get a prediction.
-                </p>
-              )}
+              <p className="mt-2.5 text-center text-sm font-extrabold text-green-500">
+                You need diamonds to get a prediction.
+              </p>
 
               {uploadError && (
                 <p
@@ -648,6 +663,20 @@ export function DashboardPage() {
           ctaLabel="Buy Diamonds"
         />
       </main>
+
+      <NoDiamondsModal
+        open={noDiamondsOpen}
+        onClose={() => setNoDiamondsOpen(false)}
+        onBuyDiamonds={() => {
+          setNoDiamondsOpen(false);
+          const pricingEl = document.getElementById("pricing");
+          if (pricingEl) {
+            pricingEl.scrollIntoView({ behavior: "smooth", block: "start" });
+          } else {
+            navigate("/pricing");
+          }
+        }}
+      />
 
       <Footer />
     </div>
