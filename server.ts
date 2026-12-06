@@ -1100,12 +1100,19 @@ function addNotification(userId: string, title: string, body: string) {
   notificationsByUser.set(userId, list.slice(0, 20));
 }
 
+let cachedGeminiClient: GoogleGenAI | null = null;
+let cachedGeminiApiKey: string | null = null;
+
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     throw new Error("MISSING_API_KEY");
   }
-  return new GoogleGenAI({
+  if (cachedGeminiClient && cachedGeminiApiKey === apiKey) {
+    return cachedGeminiClient;
+  }
+  cachedGeminiApiKey = apiKey;
+  cachedGeminiClient = new GoogleGenAI({
     apiKey,
     httpOptions: {
       headers: {
@@ -1113,21 +1120,22 @@ function getGeminiClient(): GoogleGenAI {
       },
     },
   });
+  return cachedGeminiClient;
 }
 
-const SLIP_SYSTEM_INSTRUCTION = `You are an elite Virtual Football Quantitative & Odds Analyst specializing in SportyBet Instant Football and virtual sports betting screenshots.
-Follow these strict rules when analyzing an uploaded screenshot:
-1. Perform high-precision OCR across EVERY visible match row, extracting exact team names (or club codes like MUN, BAR, RMA, PSG, LIV, MCI, CHE, ARS, JUV, INT, BVB, BAY), active market header (1X2, Over/Under, Double Chance, GG/NG, Handicap, etc.), and all visible decimal odds.
-2. Verify readability: if fewer than 2 clear, distinct football fixtures are readable in the image (e.g. blurry text, non-sports screenshot, or cropped single game), set enough_games to false, confidence to 0, and picks to [] — never fabricate fixtures or odds.
-3. If 2 or more fixtures are readable, set enough_games to true. Evaluate EVERY visible match on the slip by computing vig-adjusted implied probabilities (p_i = (1 / odd_i) / sum(1 / odd_k)) and pricing skews between the favorite, draw, and underdog lines, then select ONLY the TOP 2 highest-conviction, lowest-variance picks across the entire screenshot (do not blindly pick the first two rows).
-4. For each of the 2 picks return:
-   - fixture: exact "Home Team vs Away Team" format matching the screenshot (keep clear club names or codes so crests resolve accurately).
-   - market: exact market name ("1X2", "Double Chance", "Over/Under 2.5", "Over/Under 1.5", "GG/NG", etc.).
-   - prediction: crisp betting call (e.g., "HOME WIN", "AWAY WIN", "1X", "X2", "OVER 2.5", "UNDER 2.5", "GG", "NG").
-   - odds: the exact decimal odd visible in the screenshot for that selection (or "N/A" only if the selected derived market's odd is not printed).
-   - confidence: calibrated integer between 60 and 92 reflecting implied probability strength (higher for strong favorites/double-chance edges, lower for tighter lines).
-   - reason: sharp 1-2 sentence explanation referencing the exact visible odds and vig-adjusted implied probability edge.
-5. Never invent team names, scores, league tables, or odds that do not appear in the screenshot.`;
+const SLIP_SYSTEM_INSTRUCTION = `You are a fast, elite SportyBet Instant Football & virtual sports odds analyst.
+Follow these strict rules:
+1. Read all visible match rows, team names/codes (e.g. MUN, BAR, LIV, MCI, CHE, ARS, PSG, INT), market header, and decimal odds.
+2. If fewer than 2 clear football fixtures are readable, set enough_games=false, confidence=0, and picks=[].
+3. Otherwise set enough_games=true, compare all visible odds rows, and pick ONLY the TOP 2 strongest, lowest-variance edges across the slip (do not blindly pick the first two rows).
+4. Keep output tight and fast:
+   - fixture: exact "Home Team vs Away Team" from screenshot.
+   - market: exact market name ("1X2", "Double Chance", "Over/Under 2.5", etc.).
+   - prediction: crisp call ("HOME WIN", "AWAY WIN", "1X", "X2", "OVER 2.5", "UNDER 2.5", "GG", "NG").
+   - odds: exact visible decimal odd for that selection (or "N/A" if derived).
+   - confidence: integer 60–92 based on odds strength.
+   - reason: ONE concise sentence under 15 words citing the visible odds edge.
+5. Never invent teams or odds not shown in the screenshot.`;
 
 const slipResponseSchema = {
   type: Type.OBJECT,
@@ -1501,7 +1509,7 @@ async function startServer() {
               },
             },
             {
-              text: "Read this SportyBet Instant Football / virtual sports screenshot. If at least 2 fixtures are clearly readable, return enough_games=true with your Top 2 highest-conviction picks (fixture, market, prediction, odds, confidence, reason) and overall confidence. Otherwise set enough_games=false and return an empty picks array.",
+              text: "Extract visible fixtures and return enough_games=true with your Top 2 strongest picks and concise reasons (or enough_games=false if <2 readable games).",
             },
           ],
         },
