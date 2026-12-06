@@ -99,7 +99,7 @@ const CONTACT_ADMIN = {
 };
 
 const GHANA_MANUAL = {
-  network: "MTN" as "MTN" | "Telecel",
+  network: "MTN Mobile Money" as string,
   ctaLabel: "Pay via Mobile Money (Ghana)",
   accountName: "Instant Virtuals Hub",
   accountNumber: "024 000 0000",
@@ -2340,7 +2340,7 @@ async function startServer() {
 
     if (body.ghanaManual && typeof body.ghanaManual === "object") {
       const gm = body.ghanaManual as Record<string, unknown>;
-      if (gm.network === "MTN" || gm.network === "Telecel") GHANA_MANUAL.network = gm.network;
+      if (typeof gm.network === "string") GHANA_MANUAL.network = gm.network.trim().slice(0, 100);
       if (typeof gm.ctaLabel === "string") GHANA_MANUAL.ctaLabel = gm.ctaLabel.trim().slice(0, 100);
       if (typeof gm.accountName === "string") GHANA_MANUAL.accountName = gm.accountName.trim().slice(0, 100);
       if (typeof gm.accountNumber === "string") GHANA_MANUAL.accountNumber = gm.accountNumber.trim().slice(0, 40);

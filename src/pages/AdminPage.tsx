@@ -314,8 +314,8 @@ export function AdminPage() {
       action: { kind: "settings", section: "nigeriaManual" },
     },
     {
-      title: "Payment Network (MTN / Telecel)",
-      description: "Switch the mobile money provider shown to members.",
+      title: "Payment Network & Bank",
+      description: "Edit the mobile money network or bank shown to members.",
       icon: Smartphone,
       tone: "gold",
       action: { kind: "settings", section: "ghanaManual" },

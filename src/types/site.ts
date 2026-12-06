@@ -125,7 +125,7 @@ export interface AdminPaymentRecord extends PaymentRecord {
 }
 
 export interface GhanaManualSettings {
-  network: "MTN" | "Telecel";
+  network: string;
   ctaLabel: string;
   accountName: string;
   accountNumber: string;

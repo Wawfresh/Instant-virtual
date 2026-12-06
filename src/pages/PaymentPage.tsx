@@ -62,9 +62,16 @@ export function PaymentPage() {
       : `₦${Math.round(plan.price * ngRate).toLocaleString()}`
     : "GH₵0";
 
+  const ghanaProviderLabel =
+    ghanaManual.network === "MTN"
+      ? "MTN Mobile Money"
+      : ghanaManual.network === "Telecel"
+      ? "Telecel Cash"
+      : ghanaManual.network;
+
   const paymentAccount = isGhana
     ? {
-        provider: `${ghanaManual.network} Mobile Money`,
+        provider: ghanaProviderLabel,
         number: ghanaManual.accountNumber,
         accountName: ghanaManual.accountName,
         instructions: ghanaManual.instructions,
@@ -211,7 +218,7 @@ export function PaymentPage() {
                   Ghana
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Mobile Money transfer
+                  MoMo / Bank transfer
                 </p>
               </button>
 

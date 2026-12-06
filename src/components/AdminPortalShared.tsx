@@ -1346,22 +1346,35 @@ export function AdminSettingsPanel({
         </div>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <div>
-            <label className="text-[11px] text-muted-foreground">
-              Payment Network
+            <label
+              htmlFor="ghana-payment-network"
+              className="text-[11px] text-muted-foreground"
+            >
+              Payment Network / Bank
             </label>
-            <select
+            <input
+              id="ghana-payment-network"
+              type="text"
+              list="ghana-network-presets"
+              maxLength={100}
               value={ghana.network}
               onChange={(e) =>
                 setGhana({
                   ...ghana,
-                  network: e.target.value as "MTN" | "Telecel",
+                  network: e.target.value,
                 })
               }
-              className="mt-1 flex h-9 w-full rounded-xl border border-input bg-surface-2 px-3 text-sm"
-            >
-              <option value="MTN">MTN Mobile Money</option>
-              <option value="Telecel">Telecel Cash</option>
-            </select>
+              placeholder="e.g. MTN Mobile Money, Telecel Cash, Ecobank"
+              className="mt-1 flex h-9 w-full rounded-xl border border-input bg-surface-2/60 px-3 text-sm"
+            />
+            <datalist id="ghana-network-presets">
+              <option value="MTN Mobile Money" />
+              <option value="Telecel Cash" />
+              <option value="AT Money" />
+              <option value="Ecobank Ghana" />
+              <option value="GCB Bank" />
+              <option value="Fidelity Bank" />
+            </datalist>
           </div>
           <div>
             <label className="text-[11px] text-muted-foreground">
@@ -1417,13 +1430,17 @@ export function AdminSettingsPanel({
         <button
           type="button"
           disabled={savingKey === "ghana"}
-          onClick={() =>
+          onClick={() => {
+            if (!ghana.network.trim()) {
+              notify("error", "Enter a payment network or bank name.");
+              return;
+            }
             void savePartial(
               "ghana",
-              { ghanaManual: ghana },
+              { ghanaManual: { ...ghana, network: ghana.network.trim() } },
               "Ghana payment details saved."
-            )
-          }
+            );
+          }}
           className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-[image:var(--gradient-gold)] px-5 text-xs font-bold text-gold-foreground cursor-pointer"
         >
           {savingKey === "ghana" ? (
