@@ -6,7 +6,7 @@ export interface SlipAnalysisResponse {
   creditsLeft?: number;
 }
 
-const POLL_INTERVAL_MS = 900;
+const POLL_INTERVAL_MS = 400;
 const MAX_POLL_DURATION_MS = 90_000;
 const MAX_START_NETWORK_RETRIES = 2;
 const MAX_POLL_NETWORK_FAILURES = 4;

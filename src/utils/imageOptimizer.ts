@@ -129,20 +129,12 @@ export async function prepareScreenshotFile(
       };
     };
 
-    const pass1 = renderJpegPass(1440, 0.8);
+    const pass1 = renderJpegPass(1080, 0.76);
     if (pass1 && pass1.sizeBytes <= SCREENSHOT_TARGET_BYTES) {
       return pass1;
     }
 
-    const pass2 = renderJpegPass(1200, 0.7);
-    if (pass2 && pass2.sizeBytes <= SCREENSHOT_TARGET_BYTES) {
-      return pass2;
-    }
-
-    const pass3 = renderJpegPass(1024, 0.62);
-    if (pass3) {
-      return pass3;
-    }
+    const pass2 = renderJpegPass(900, 0.62);
     if (pass2) return pass2;
     if (pass1) return pass1;
   } catch {

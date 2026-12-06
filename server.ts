@@ -816,6 +816,57 @@ function persistDatabase(): Promise<void> {
   return persistQueue;
 }
 
+function persistAnalysisOutcome(
+  user: StoredUser,
+  record: StoredAnalysis
+): Promise<void> {
+  persistQueue = persistQueue
+    .then(async () => {
+      if (!mysqlPool) {
+        persistFileDatabase();
+        return;
+      }
+      const conn = await mysqlPool.getConnection();
+      try {
+        await conn.beginTransaction();
+        await conn.execute(
+          "UPDATE iv_users SET credits = ?, last_active_at = ? WHERE id = ?",
+          [user.credits, user.last_active_at, user.id]
+        );
+        await conn.execute(
+          `INSERT IGNORE INTO iv_analyses
+            (id, user_id, created_at, confidence, result_json)
+           VALUES (?, ?, ?, ?, ?)`,
+          [
+            record.id,
+            record.userId,
+            record.created_at,
+            record.confidence,
+            JSON.stringify(record.result),
+          ]
+        );
+        await conn.execute(
+          `INSERT INTO iv_meta (meta_key, meta_val) VALUES ('revision', 1)
+           ON DUPLICATE KEY UPDATE meta_val = meta_val + 1`
+        );
+        const [revRows] = await conn.query<RowDataPacket[]>(
+          "SELECT meta_val FROM iv_meta WHERE meta_key = 'revision'"
+        );
+        lastSyncedMysqlRev = revRows[0] ? Number(revRows[0].meta_val) || 1 : 1;
+        await conn.commit();
+      } catch (err) {
+        await conn.rollback();
+        throw err;
+      } finally {
+        conn.release();
+      }
+    })
+    .catch((err) => {
+      console.error("[db] Failed to persist analysis outcome:", err);
+    });
+  return persistQueue;
+}
+
 async function initDatabase(): Promise<void> {
   const mysqlConfig = getMysqlConfig();
   if (mysqlConfig) {
@@ -1513,7 +1564,7 @@ async function startServer() {
       const existing = analysesByUser.get(user.id) ?? [];
       existing.unshift(record);
       analysesByUser.set(user.id, existing.slice(0, 25));
-      await persistDatabase();
+      await persistAnalysisOutcome(user, record);
     }
 
     return {
